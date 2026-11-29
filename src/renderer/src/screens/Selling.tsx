@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   addMiscItem, addProduct, discountAll, emptyBasket, hasLiveLines, lineDiscountPence, lineTotalPence, MAX_QTY,
-  overridePrice, setDiscount, setQty, totals, voidLine,
+  overridePrice, refreshLine, setDiscount, setQty, totals, voidLine,
   type Basket, type LineDiscount,
 } from '../../../shared/basket'
 import { formatPence, formatRate, keyedPence } from '../../../shared/money'
@@ -11,6 +11,8 @@ import { Tender } from './Tender'
 import { DISCOUNT_REASONS, NO_SALE_REASONS, OVERRIDE_REASONS, REFUND_REASONS, VOID_REASONS } from '../../../shared/audit'
 import type { ParkedSale } from '../../../shared/local'
 import type { Answer } from './Approval'
+import { ProductForm } from './ProductForm'
+import type { ProductInput } from '../lib/productEdit'
 import type { TillTools } from './Till'
 
 type Message = { kind: 'info' | 'error'; text: string }
@@ -26,12 +28,15 @@ function tileColour(name: string): string {
 }
 const MAX_ENTRY = 14 // the longest barcode a scanner sends
 
-export function Selling({ index, onPay, onLooseRefund, online, tillId, tools, blocked, onRefund, onReports, onLock, onSetup, menu, setMenu }: {
+export function Selling({ index, onPay, onLooseRefund, onSaveProduct, onReceipts, online, tillId, tools, blocked, onRefund, onReports, onLock, onSetup, menu, setMenu }: {
   index: ProductIndex
   // Saves the sale on this PC and returns its receipt number.
   onPay: (basket: Basket, tender: TenderType | TenderType[], saleId?: string) => Promise<{ receiptNo: string; saleId: string }>
   // Refunds what is in the basket, in cash, with no receipt.
   onLooseRefund: (basket: Basket, answer: Answer) => Promise<{ receiptNo: string; totalPence: number }>
+  // Adds a product to the shop's list (productId null) or corrects one. Returns it as saved.
+  onSaveProduct: (productId: string | null, input: ProductInput) => Promise<Product>
+  onReceipts: () => void
   online: boolean
   tillId: string
   tools: TillTools
@@ -58,6 +63,9 @@ export function Selling({ index, onPay, onLooseRefund, online, tillId, tools, bl
   const [discounting, setDiscounting] = useState<'line' | 'sale' | null>(null)
   const [parked, setParked] = useState<ParkedSale[]>([])
   const [showParked, setShowParked] = useState(false)
+  const [unknown, setUnknown] = useState<string | null>(null) // a scanned barcode the shop has no product for
+  const [adding, setAdding] = useState<string | null>(null) // the barcode a new product is being added for
+  const [fixing, setFixing] = useState<Product | null>(null)
   const listRef = useRef<HTMLUListElement>(null)
 
   const sums = useMemo(() => totals(basket), [basket])
@@ -106,6 +114,7 @@ export function Selling({ index, onPay, onLooseRefund, online, tillId, tools, bl
     const product = findByBarcode(index, entry)
     if (!product) {
       say('error', `No product with barcode ${entry}.`)
+      setUnknown(entry) // offer to add it
       setEntry('')
       return
     }
@@ -125,7 +134,7 @@ export function Selling({ index, onPay, onLooseRefund, online, tillId, tools, bl
   // A barcode scanner behaves like a keyboard: it types the digits, then Enter.
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (paying || blocked || menu || discounting || showParked) return // another page has the keyboard; a scan must not add items now
+      if (paying || blocked || menu || discounting || showParked || unknown || adding || fixing) return // another page has the keyboard; a scan must not add items now
       const target = event.target as HTMLElement | null
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return // typing in the search box
       if (event.ctrlKey || event.altKey || event.metaKey) return
@@ -136,7 +145,7 @@ export function Selling({ index, onPay, onLooseRefund, online, tillId, tools, bl
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [blocked, discounting, enter, menu, paying, press, showParked])
+  }, [adding, blocked, discounting, enter, fixing, menu, paying, press, showParked, unknown])
 
   // Keep the newest or selected line in view.
   useEffect(() => {
@@ -218,6 +227,22 @@ export function Selling({ index, onPay, onLooseRefund, online, tillId, tools, bl
     setSale((current) => ({ ...current, basket: next }))
     setEntry('')
     say('info', discount ? `Discount applied: ${how} ${what}.` : 'Discount removed.')
+  }
+
+  // Changing the shop's product list needs a manager once staff exist.
+  const mayEditProducts = async (title: string) => !tools.hasStaff || (await tools.ask({ title, manager: true, reasons: [] })) !== null
+
+  async function startAdding() {
+    const barcode = unknown
+    setUnknown(null)
+    if (barcode && (await mayEditProducts('Add a new product'))) setAdding(barcode)
+  }
+
+  async function startFixing() {
+    setMenu(false)
+    const product = selected?.productId ? index.all.find((p) => p.id === selected.productId) : undefined
+    if (!product) return say('error', 'Tap a product line in the basket first, then choose this again.')
+    if (await mayEditProducts(`Change ${product.name}`)) setFixing(product)
   }
 
   // Put this sale to one side and serve the next customer.
@@ -432,6 +457,36 @@ export function Selling({ index, onPay, onLooseRefund, online, tillId, tools, bl
         />
       )}
 
+      {unknown && (
+        <div className="overlay" role="dialog" aria-label="Unknown barcode">
+          <div className="tender approval">
+            <h2>No product with barcode {unknown}</h2>
+            <p className="muted">Add it now and it will scan from here on, on every till. Or, to sell it just this once: cancel, type the price and press Misc item.</p>
+            <button className="primary take" onClick={() => void startAdding()}>Add it as a new product</button>
+            <button onClick={() => setUnknown(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {adding && (
+        <ProductForm
+          title="New product" barcode={adding} online={online} onCancel={() => setAdding(null)}
+          onSave={async (input) => { const product = await onSaveProduct(null, input); setAdding(null); sell(product) }}
+        />
+      )}
+
+      {fixing && (
+        <ProductForm
+          title={`Change ${fixing.name}`} barcode={fixing.barcode} product={fixing} online={online} onCancel={() => setFixing(null)}
+          onSave={async (input) => {
+            const product = await onSaveProduct(fixing.id, input)
+            setSale((current) => ({ ...current, basket: current.basket.lines.reduce((b, l) => refreshLine(b, l.id, product), current.basket) }))
+            setFixing(null)
+            say('info', `${product.name} updated: ${formatPence(product.pricePence ?? 0)}. Every till and Retail Aid now show this.`)
+          }}
+        />
+      )}
+
       {discounting && (
         <div className="overlay" role="dialog" aria-label="Discount">
           <div className="tender approval">
@@ -480,6 +535,8 @@ export function Selling({ index, onPay, onLooseRefund, online, tillId, tools, bl
             <div className="reasons">
               <button onClick={() => { setMenu(false); onRefund() }}>Refund (with a receipt)</button>
               <button onClick={() => void refundNoReceipt()}>Refund the items in the basket (no receipt)</button>
+              <button onClick={() => { setMenu(false); onReceipts() }}>Receipts (reprint, gift receipt)</button>
+              <button onClick={() => void startFixing()}>Fix the selected product (name, price, VAT)</button>
               <button onClick={() => void noSale()}>Open drawer (no sale)</button>
               <button onClick={() => { setMenu(false); if (basket.lines.length > 0) say('error', 'Finish or void this sale before running a report.'); else onReports() }}>Reports (X and Z)</button>
               {onLock && <button onClick={() => { setMenu(false); if (basket.lines.length > 0) say('error', 'Finish or void this sale before locking the till.'); else onLock() }}>Lock the till</button>}

@@ -18,6 +18,8 @@ import { Setup } from './Setup'
 import { Refund } from './Refund'
 import { Approval, StaffGate, type Answer, type Ask } from './Approval'
 import { Reports, StartDay } from './Reports'
+import { Receipts } from './Receipts'
+import { addProduct, fixProduct, type ProductInput } from '../lib/productEdit'
 import type { DayInfo } from '../../../shared/report'
 
 const SYNC_EVERY_MS = 15_000
@@ -48,6 +50,7 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
   const [refunding, setRefunding] = useState(false)
   const [reporting, setReporting] = useState(false)
   const [menu, setMenu] = useState(false)
+  const [receipts, setReceipts] = useState(false)
   const [day, setDay] = useState<DayInfo | null | undefined>(undefined) // undefined = not read yet
   const busy = useRef(false)
   const again = useRef(false)
@@ -153,6 +156,14 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
     return { receiptNo: saved.receiptNo, totalPence }
   }, [binding, current, tools])
 
+  // A product added or corrected at the till: save it for the whole shop, then into this till's own copy.
+  const saveProduct = useCallback(async (productId: string | null, input: ProductInput) => {
+    const product = productId ? await fixProduct(binding, productId, input) : await addProduct(binding, input)
+    await window.till.local.upsertProduct(product)
+    setIndex((current) => buildIndex([...(current?.all ?? []).filter((p) => p.id !== product.id), product]))
+    return product
+  }, [binding])
+
   if (setup) {
     return (
       <Setup
@@ -194,14 +205,15 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
         <StartDay tools={tools} onStarted={(d) => { setDay(d); setStatus((s) => ({ ...s, waiting: s.waiting + 1 })); void sync() }} onReports={() => setReporting(true)} />
       ) : (
         <Selling
-          index={index} onPay={completeSale} onLooseRefund={looseRefund} online={status.link === 'online'} tillId={binding.tillId}
-          tools={tools} blocked={!!asking || refunding || reporting}
+          index={index} onPay={completeSale} onLooseRefund={looseRefund} onSaveProduct={saveProduct} onReceipts={() => setReceipts(true)} online={status.link === 'online'} tillId={binding.tillId}
+          tools={tools} blocked={!!asking || refunding || reporting || receipts}
           onRefund={() => setRefunding(true)} onReports={() => setReporting(true)}
           onSetup={() => setSetup(true)} menu={menu} setMenu={setMenu} onLock={current ? () => setCurrent(null) : undefined}
         />
       )}
 
       {refunding && <Refund binding={binding} online={status.link === 'online'} tools={tools} onClose={() => setRefunding(false)} />}
+      {receipts && <Receipts binding={binding} onClose={() => setReceipts(false)} />}
       {reporting && (
         <Reports
           binding={binding} day={day ?? null} tools={tools} onClose={() => setReporting(false)}

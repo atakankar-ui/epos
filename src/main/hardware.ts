@@ -23,10 +23,10 @@ export function registerHardware(db: LocalDb, getWindow: () => BrowserWindow | u
     }
   }
 
-  const receiptLines = (saleId: string, copy: boolean): ReceiptLine[] => {
+  const receiptLines = (saleId: string, copy: boolean, gift = false): ReceiptLine[] => {
     const record = db.getSale(String(saleId))
     if (!record) throw new Error('That sale is not on this till.')
-    return buildReceipt({ record, shop: shop(), tillName: db.binding()?.tillName ?? 'Till', copy })
+    return buildReceipt({ record, shop: shop(), tillName: db.binding()?.tillName ?? 'Till', copy, gift })
   }
 
   // A printing problem is reported, never thrown: it must not get in the way of a sale.
@@ -51,7 +51,7 @@ export function registerHardware(db: LocalDb, getWindow: () => BrowserWindow | u
     vatNumber: d?.vatNumber ? String(d.vatNumber).slice(0, 30) : null,
     footer: d?.footer ? String(d.footer).slice(0, 300) : null,
   })))
-  ipcMain.handle('hardware:receiptText', (_e, saleId: string) => toText(receiptLines(saleId, false), config().columns))
+  ipcMain.handle('hardware:receiptText', (_e, saleId: string, gift?: boolean) => toText(receiptLines(saleId, false, !!gift), config().columns))
 
   ipcMain.handle('hardware:afterSale', (_e, saleId: string) => attempt(async () => {
     const c = config()
@@ -67,9 +67,9 @@ export function registerHardware(db: LocalDb, getWindow: () => BrowserWindow | u
     return { printed: c.autoPrint, drawer: kickDrawer }
   }))
 
-  ipcMain.handle('hardware:printReceipt', (_e, saleId: string, copy: boolean) => attempt(async () => {
+  ipcMain.handle('hardware:printReceipt', (_e, saleId: string, copy: boolean, gift?: boolean) => attempt(async () => {
     const c = config()
-    await sendToPrinter(c.printer, toEscPos(receiptLines(saleId, !!copy), c.columns))
+    await sendToPrinter(c.printer, toEscPos(receiptLines(saleId, !!copy && !gift, !!gift), c.columns))
     return { printed: true, drawer: false }
   }))
 

@@ -120,6 +120,17 @@ export function overridePrice(basket: Basket, lineId: string, newUnitPence: numb
   }
 }
 
+// The product behind a line was corrected at the till: show its new name, price and VAT on the line.
+export function refreshLine(basket: Basket, lineId: string, product: Product): Basket {
+  return {
+    lines: basket.lines.map((l) => {
+      if (l.id !== lineId || l.voided || l.productId !== product.id) return l
+      const { originalUnitPence: _was, ...rest } = l
+      return { ...rest, name: product.name, barcode: product.barcode, unitPence: product.pricePence ?? l.unitPence, vatRate: product.vatRate ?? VAT_WHEN_UNKNOWN, priceKeyed: false }
+    }),
+  }
+}
+
 function checkDiscount(d: LineDiscount): void {
   if (d.kind === 'percent' && !(d.value > 0 && d.value <= 100)) throw new Error('A percentage discount is between 1 and 100.')
   if (d.kind === 'amount' && !(Number.isInteger(d.pence) && d.pence > 0)) throw new Error('Type the amount to take off first.')

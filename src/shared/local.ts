@@ -52,6 +52,7 @@ export type LocalApi = {
   unbind(): Promise<void>
   getProducts(): Promise<Product[]>
   replaceProducts(products: Product[]): Promise<void>
+  upsertProduct(product: Product): Promise<void> // one product added or changed at the till
   saveSale(draft: SaleDraft): Promise<{ receiptNo: string; saleId: string }>
   pendingSales(limit: number): Promise<PendingSale[]>
   markSynced(id: string): Promise<void>

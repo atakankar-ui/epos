@@ -248,3 +248,9 @@ input:focus-visible, button:focus-visible, select:focus-visible, textarea:focus-
 .approval .tab { min-height: 52px; border-radius: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .approval .quick { grid-template-columns: repeat(4, 1fr); }
 .pad .actions button { min-height: 42px; }
+
+/* ---------- Receipts and product forms ---------- */
+.split.two { grid-template-columns: 1fr 1fr; }
+.quick.three { grid-template-columns: repeat(3, 1fr); }
+.quick .tab { border-radius: 10px; min-height: 52px; padding: 0 6px; font-size: 0.8rem; }
+.done .split.two { width: 100%; }

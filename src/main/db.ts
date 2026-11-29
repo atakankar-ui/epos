@@ -131,6 +131,11 @@ export class LocalDb {
     })
   }
 
+  upsertProduct(p: Product): void {
+    this.db.prepare('insert into products (id, name, barcode, price_pence, vat_rate) values (?, ?, ?, ?, ?) on conflict (id) do update set name = excluded.name, barcode = excluded.barcode, price_pence = excluded.price_pence, vat_rate = excluded.vat_rate')
+      .run(String(p.id), String(p.name), p.barcode, p.pricePence, p.vatRate)
+  }
+
   // Give the sale the next receipt number and store it, as one step.
   saveSale(draft: SaleDraft): SaleRecord {
     return this.transaction(() => {

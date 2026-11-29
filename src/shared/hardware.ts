@@ -26,8 +26,8 @@ export type HardwareApi = {
   listPrinters(): Promise<string[]>
   // Right after a sale is saved: open the drawer for cash, print if receipts are automatic.
   afterSale(saleId: string): Promise<PrintResult>
-  printReceipt(saleId: string, copy: boolean): Promise<PrintResult>
-  receiptText(saleId: string): Promise<string> // what the receipt says, for showing on screen
+  printReceipt(saleId: string, copy: boolean, gift?: boolean): Promise<PrintResult>
+  receiptText(saleId: string, gift?: boolean): Promise<string> // what the receipt says, for showing on screen
   testPrint(): Promise<PrintResult>
   printLines(lines: ReceiptLine[]): Promise<PrintResult> // a report
   testDrawer(): Promise<PrintResult>

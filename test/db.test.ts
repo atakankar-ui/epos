@@ -46,6 +46,13 @@ describe('local storage', () => {
     expect(db.getState().productsSyncedAt).not.toBeNull()
   })
 
+  it('adds or changes one product without touching the rest', () => {
+    db.replaceProducts([cola, tin])
+    db.upsertProduct({ id: 'new', name: 'Lemonade', barcode: '8888', pricePence: 189, vatRate: 0.2 })
+    db.upsertProduct({ ...cola, pricePence: 160 })
+    expect(db.getProducts().map((p) => [p.id, p.pricePence]).sort()).toEqual([['new', 189], ['p1', 160], ['p2', null]])
+  })
+
   it('gives each sale the next receipt number', () => {
     db.bind(binding)
     expect(db.saveSale(draft()).sale.receipt_no).toBe('T1-000001')

@@ -22,6 +22,14 @@ export function keyedPence(digits: string): number | null {
   return Number(digits)
 }
 
+// A price typed in a form, in pounds: "1.49", "1.5" or "2" -> 149, 150, 200. Anything else is refused.
+export function typedPounds(text: string): number | null {
+  const t = text.trim().replace(/^£/, '')
+  if (!/^\d{1,5}(\.\d{1,2})?$/.test(t)) return null
+  const pence = Math.round(Number(t) * 100)
+  return pence > 0 ? pence : null
+}
+
 // 0.2 -> "20%", 0.05 -> "5%", 0 -> "0%"
 export function formatRate(rate: number): string {
   return `${Math.round(rate * 10000) / 100}%`

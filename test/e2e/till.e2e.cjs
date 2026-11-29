@@ -42,6 +42,7 @@ const server = {
   staff: [],
   posts: 0,
   shopSettings: [],
+  productWrites: [],
 }
 
 function handle(route) {
@@ -53,6 +54,14 @@ function handle(route) {
   if (p === '/rest/v1/rpc/current_org') return json(route, server.actingOrg)
   if (p === '/rest/v1/orgs') return json(route, { id: org, name: 'Corner Test Shop' })
   if (p === '/rest/v1/memberships') return json(route, { role: 'buyer' })
+  if (p === '/rest/v1/products' && (req.method() === 'POST' || req.method() === 'PATCH')) { // a product added or corrected at the till
+    const body = req.postDataJSON(), rate = { 20: 0.2, 5: 0.05, Z: 0 }[body.vat_code]
+    let row
+    if (req.method() === 'POST') { row = { id: `new-${products.length}`, till_name: null, ...body, vat_rate: rate }; products.push(row) }
+    else { row = products.find((x) => `eq.${x.id}` === url.searchParams.get('id')); Object.assign(row, body, { vat_rate: rate }) }
+    server.productWrites.push({ method: req.method(), ...body })
+    return json(route, [row], req.method() === 'POST' ? 201 : 200)
+  }
   if (p === '/rest/v1/products') {
     if (req.method() === 'HEAD') return route.fulfill({ status: 200, headers: { ...cors, 'content-range': `*/${products.length}` }, body: '' })
     const offset = Number(url.searchParams.get('offset') ?? 0), limit = Number(url.searchParams.get('limit') ?? 1000)
@@ -139,7 +148,7 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   assert.equal(await total(), '£1.49'); assert.match((await lines())[0], /^1 COLA 500ML £1\.49 each · VAT 20% £1\.49$/); step('scan adds the item, using the till name')
   await scan('5000112637922'); assert.equal((await lines()).length, 1); assert.equal(await total(), '£2.98'); step('second scan raises quantity to 2')
   await scan('12345678905'); assert.equal(await total(), '£4.18'); step('barcode found without its leading zeros')
-  await scan('7777'); assert.equal(await message(), 'No product with barcode 7777.'); step('unknown barcode is refused with a clear message')
+  await scan('7777'); assert.equal(await message(), 'No product with barcode 7777.'); await win.click('.approval button:has-text("Cancel")'); await win.waitForSelector('.approval', { state: 'detached' }); await win.waitForTimeout(150); step('unknown barcode is refused with a clear message')
   await scan('222'); assert.match(await message(), /New Biscuits has no price/)
   await scan('250'); assert.equal(await total(), '£6.68'); step('item with no price asks for one, then sells at £2.50')
   await win.keyboard.type('5'); await win.click('.actions >> text=Qty'); assert.equal(await total(), '£16.68'); step('typed quantity applied to the selected line')
@@ -409,12 +418,32 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   assert.deepEqual([loose.sale_id, loose.method, loose.total, loose.approved_by], [null, 'cash', 0.99, 'staff-1']); assert.deepEqual([...server.rows.refund_items.values()].filter((i) => i.refund_id === loose.id).map((i) => [i.sale_item_id, i.product_id, i.quantity]), [[null, 'a5', 1]])
   assert.ok(jobs()[jobCount].includes(KICK) && jobs()[jobCount].includes('No receipt')); assert.equal(server.rows.sales.size, 12); step('refund with no receipt: scan the item, manager and reason, cash back, slip says "No receipt", no sale is made')
 
+  // ----- add a product at the till, correct it, reprint, gift receipt -----
+  await scan('8888'); await win.waitForSelector('text=No product with barcode 8888'); await shot('unknown'); await win.click('text=Add it as a new product')
+  await win.fill('[data-testid=product-name]', 'Lemonade 2L'); await win.fill('[data-testid=product-price]', '1.89'); await win.keyboard.type('5000112637922') // typing in the form must not reach the basket
+  await win.fill('[data-testid=product-price]', '1.89'); await win.click('.quick >> text=20% (most things)'); await shot('new-product'); await win.click('text=Save and sell it')
+  await totalIs('£1.89'); await scan('8888'); await totalIs('£3.78'); assert.match((await lines())[0], /^2 Lemonade 2L £1\.89 each · VAT 20%/)
+  assert.deepEqual(server.productWrites[0], { method: 'POST', name: 'Lemonade 2L', retail_price: 1.89, vat_code: '20', barcode: '8888', org_id: org }); step('unknown barcode: add it as a product with name, price and VAT; it sells at once and scans from then on')
+  await win.click('.topbar >> text=Menu'); await win.click('text=Fix the selected product (name, price, VAT)')
+  assert.equal(await win.inputValue('[data-testid=product-name]'), 'Lemonade 2L'); assert.equal(await win.inputValue('[data-testid=product-price]'), '1.89')
+  await win.fill('[data-testid=product-price]', '1.50'); await win.click('text=Save the changes'); await totalIs('£3.00')
+  assert.deepEqual(server.productWrites[1], { method: 'PATCH', name: 'Lemonade 2L', retail_price: 1.5, vat_code: '20', till_name: null }); step('fix a product: the new price is saved for the shop and the basket line updates')
+  await win.click('.pay.by-cash'); await win.click('.quick >> text=Exact'); await win.waitForSelector('text=Receipt printed.'); jobCount = jobs().length
+  await win.click('.done >> text=Gift receipt'); await win.waitForSelector('text=Gift receipt printed.'); await win.click('text=Next customer'); await saved()
+  const gift = jobs()[jobCount].toString('latin1'); assert.ok(gift.includes('GIFT RECEIPT') && gift.includes('Lemonade 2L') && gift.includes('x 2') && !gift.includes('\x9c')); step('gift receipt straight after a sale: items, no prices')
+  await win.click('.topbar >> text=Menu'); await win.click('text=Receipts (reprint, gift receipt)'); await win.click('.results >> text=T2-000013')
+  assert.ok((await win.textContent('[data-testid=receipt-text]')).includes('Lemonade 2L')); await shot('receipts')
+  await win.click('text=Print a copy'); await win.waitForSelector('text=Copy printed.'); assert.ok(jobs()[jobCount + 1].includes('** COPY **') && jobs()[jobCount + 1].includes('Lemonade 2L'))
+  await win.click('text=Back to the list'); await win.fill('[data-testid=receipt-number]', '1'); await win.click('.tender button:has-text("Find")')
+  await win.waitForSelector('text=Receipt T2-000001'); await win.click('text=Print a gift receipt (no prices)'); await win.waitForSelector('text=Gift receipt printed.')
+  await win.click('text=Back to the list'); await win.click('.tender >> text=Close'); await waitingIs(0); step('Receipts page: find any past receipt on this till, print a copy or a gift receipt')
+
   fs.rmSync(printJobs, { recursive: true, force: true }) // the printer "breaks"
   await scan('5000112637922'); await win.click('.pay.by-cash'); await win.click('.quick >> text=Exact')
   await win.waitForSelector('text=/The sale is saved, but the printer did not respond/'); await shot('printer-failed')
-  await win.click('text=Next customer'); await saved(); assert.match(await message(), /Receipt T2-000013/); await waitingIs(0)
-  assert.equal([...server.rows.sales.values()].find((x) => x.receipt_no === 'T2-000013').day_session_id, [...server.rows.day_sessions.values()][1].id)
-  assert.equal(server.rows.sales.size, 13); step('printer broken: the sale is still saved and sent, and the cashier is told the receipt did not print')
+  await win.click('text=Next customer'); await saved(); assert.match(await message(), /Receipt T2-000014/); await waitingIs(0)
+  assert.equal([...server.rows.sales.values()].find((x) => x.receipt_no === 'T2-000014').day_session_id, [...server.rows.day_sessions.values()][1].id)
+  assert.equal(server.rows.sales.size, 14); step('printer broken: the sale is still saved and sent, and the cashier is told the receipt did not print')
   await openSetup()
 
   // ----- disconnect -----

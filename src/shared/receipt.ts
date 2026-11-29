@@ -25,6 +25,7 @@ export function buildReceipt(input: {
   tillName: string
   timeZone?: string // the PC's own time zone unless told otherwise
   copy?: boolean
+  gift?: boolean // no prices anywhere: for a present, so it can be exchanged
 }): ReceiptLine[] {
   const { record, shop } = input
   const lines: ReceiptLine[] = []
@@ -41,6 +42,15 @@ export function buildReceipt(input: {
   lines.push({ kind: 'pair', left: when, right: input.tillName })
   text(`Receipt ${record.sale.receipt_no}`)
   if (input.copy) text('** COPY **', { align: 'centre', bold: true })
+  if (input.gift) {
+    text('GIFT RECEIPT', { align: 'centre', bold: true, big: true })
+    lines.push({ kind: 'rule' })
+    for (const item of record.items.filter((i) => !i.voided)) lines.push({ kind: 'pair', left: item.name, right: `x ${qty(item.quantity)}` })
+    lines.push({ kind: 'rule' })
+    text('Bring this receipt to exchange or return these items.', { align: 'centre' })
+    if (shop.footer?.trim()) for (const part of shop.footer.split('\n').map((p) => p.trim()).filter(Boolean)) text(part, { align: 'centre' })
+    return lines
+  }
   lines.push({ kind: 'rule' })
 
   const sold = record.items.filter((item) => !item.voided)

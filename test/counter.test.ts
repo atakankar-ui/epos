@@ -1,6 +1,7 @@
 // Discounts, split payments and refunds without a receipt.
 import { describe, expect, it } from 'vitest'
-import { addMiscItem, addProduct, discountAll, emptyBasket, lineTotalPence, setDiscount, setQty, totals, voidLine } from '../src/shared/basket'
+import { addMiscItem, addProduct, discountAll, emptyBasket, lineTotalPence, refreshLine, setDiscount, setQty, totals, voidLine } from '../src/shared/basket'
+import { typedPounds } from '../src/shared/money'
 import { buildSale, withReceipt } from '../src/shared/sale'
 import { buildLooseRefund, buildRefund, refundable } from '../src/shared/refund'
 import { buildReceipt, buildRefundReceipt } from '../src/shared/receipt'
@@ -81,6 +82,34 @@ describe('discounts', () => {
     expect(one.refund.total).toBe(1.34)
     const both = buildRefund({ record, picks: { [record.items[0].id]: 2 }, already: {}, reason: 'Faulty', staffId: null, approvedBy: null, returnToStock: true, orgId: 'o', tillId: 't', at: new Date(), newId })
     expect(both.refund.total).toBe(2.68)
+  })
+})
+
+describe('gift receipts, typed prices and corrected products', () => {
+  it('a gift receipt lists the items and never shows a price', () => {
+    const record = withReceipt(buildSale({ basket: voidLine(three(), 'b'), orgId: 'o', tillId: 't', soldAt: new Date('2026-11-25T10:00:00Z'), tender: { method: 'cash', tenderedPence: 3000 }, newId }), 'T1', 7)
+    const text = toText(buildReceipt({ record, shop: { ...shop, footer: 'Thank you!' }, tillName: 'Till 1', timeZone: 'UTC', gift: true }), 32)
+    expect(text).toContain('GIFT RECEIPT')
+    expect(text).toContain('Receipt T1-000007')
+    expect(text).toContain('Cola                         x 2')
+    expect(text).toContain('Heater                       x 1')
+    expect(text).not.toContain('Bread') // voided
+    expect(text).not.toContain('£')
+    expect(text).not.toMatch(/TOTAL|VAT|Cash|Change/)
+    expect(text).toContain('Thank you!')
+  })
+
+  it('reads a price typed in pounds', () => {
+    expect([typedPounds('1.49'), typedPounds('1.5'), typedPounds('2'), typedPounds(' £0.99 ')]).toEqual([149, 150, 200, 99])
+    expect([typedPounds(''), typedPounds('0'), typedPounds('1.499'), typedPounds('abc'), typedPounds('-1'), typedPounds('1,49')]).toEqual([null, null, null, null, null, null])
+  })
+
+  it('a corrected product updates its line in the basket, and only its line', () => {
+    const fixed: Product = { ...cola, name: 'Cola 500ml', pricePence: 160, vatRate: 0.2 }
+    const b = refreshLine(refreshLine(three(), 'a', fixed), 'b', fixed)
+    expect(b.lines[0]).toMatchObject({ name: 'Cola 500ml', unitPence: 160, qty: 2 })
+    expect(b.lines[1]).toMatchObject({ name: 'Bread', unitPence: 120 })
+    expect(totals(b).totalPence).toBe(320 + 120 + 2100)
   })
 })
 

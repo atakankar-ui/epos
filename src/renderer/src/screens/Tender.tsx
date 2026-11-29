@@ -125,7 +125,10 @@ export function Tender(props: {
           {parts.length > 0 && <p className="muted" data-testid="split">Paid as {done.summary}</p>}
           <p className="muted">Sale saved · receipt {done.receiptNo}</p>
           {printNote && <p className={printNote.ok ? 'good' : 'error'} role="status" data-testid="print-note">{printNote.text}</p>}
-          <button className="reprint" onClick={() => void printAgain(done.saleId, printNote?.ok === true)}>{printNote?.ok ? 'Print a copy' : 'Print receipt'}</button>
+          <div className="split two">
+            <button className="reprint" onClick={() => void printAgain(done.saleId, printNote?.ok === true)}>{printNote?.ok ? 'Print a copy' : 'Print receipt'}</button>
+            <button className="reprint" onClick={() => void window.till.hardware.printReceipt(done.saleId, false, true).then((r) => setPrintNote(r.ok ? { ok: true, text: 'Gift receipt printed.' } : { ok: false, text: r.message }))}>Gift receipt</button>
+          </div>
           <button className="primary next" onClick={() => props.onFinished(done)}>Next customer</button>
         </div>
       </div>

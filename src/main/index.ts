@@ -69,6 +69,7 @@ function registerLocalStorage(): void {
   ipcMain.handle('local:unbind', () => db.unbind())
   ipcMain.handle('local:getProducts', () => db.getProducts())
   ipcMain.handle('local:replaceProducts', (_e, products: Product[]) => db.replaceProducts(products))
+  ipcMain.handle('local:upsertProduct', (_e, product: Product) => db.upsertProduct(product))
   ipcMain.handle('local:saveSale', (_e, draft: SaleDraft) => {
     const record = db.saveSale(draft)
     return { receiptNo: record.sale.receipt_no, saleId: record.sale.id }
