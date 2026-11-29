@@ -1,6 +1,6 @@
 // Turns a finished basket into the exact rows the database stores.
 // Pure: no screen, no database, so it can be tested on its own.
-import { lineDiscountPence, lineTotalPence, lineVatPence, totals, type Basket } from './basket'
+import { lineDiscountPence, lineOfferPence, lineTotalPence, lineVatPence, totals, type Basket } from './basket'
 
 const pounds = (pence: number): number => pence / 100
 
@@ -56,9 +56,11 @@ export type SaleDraft = {
   sale: Omit<SaleRow, 'receipt_seq' | 'receipt_no'>
   items: SaleItemRow[]
   payments: PaymentRow[]
+  // Kept on the till only, for the receipt: which lines had a multi-buy offer. Never sent to the database.
+  offers?: Record<string, { name: string; pence: number }>
 }
 
-export type SaleRecord = { sale: SaleRow; items: SaleItemRow[]; payments: PaymentRow[] }
+export type SaleRecord = { sale: SaleRow; items: SaleItemRow[]; payments: PaymentRow[]; offers?: Record<string, { name: string; pence: number }> }
 
 export type Tender =
   // amountPence is only needed when a sale is paid in parts (part cash, part card): how much of the
@@ -120,7 +122,7 @@ export function buildSale(input: {
     quantity: line.qty,
     unit_price: pounds(line.unitPence),
     original_unit_price: line.originalUnitPence === undefined ? null : pounds(line.originalUnitPence),
-    discount_amount: pounds(lineDiscountPence(line)),
+    discount_amount: pounds(lineDiscountPence(line) + lineOfferPence(line)),
     // A voided line is kept for the record with what it would have been, flagged voided.
     line_total: pounds(line.voided ? line.unitPence * line.qty : lineTotalPence(line)),
     vat_rate: line.vatRate,
@@ -128,7 +130,11 @@ export function buildSale(input: {
     voided: line.voided,
   }))
 
+  const offers: Record<string, { name: string; pence: number }> = {}
+  basket.lines.forEach((line, i) => { if (!line.voided && line.offer && lineOfferPence(line) > 0) offers[items[i].id] = { name: line.offer.name, pence: lineOfferPence(line) } })
+
   return {
+    ...(Object.keys(offers).length ? { offers } : {}),
     sale: {
       id: saleId,
       org_id: orgId,
@@ -155,5 +161,6 @@ export function withReceipt(draft: SaleDraft, prefix: string, seq: number): Sale
     sale: { ...draft.sale, receipt_seq: seq, receipt_no: receiptNumber(prefix, seq) },
     items: draft.items,
     payments: draft.payments,
+    ...(draft.offers ? { offers: draft.offers } : {}),
   }
 }

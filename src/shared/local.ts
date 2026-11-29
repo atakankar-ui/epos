@@ -1,6 +1,7 @@
 // The shapes passed between the screen and the till PC's own storage.
 import type { Product } from './products'
 import type { Basket } from './basket'
+import type { Offer } from './offers'
 import type { SaleDraft, SaleRecord } from './sale'
 import type { RefundDraft, RefundRecord, Refunded } from './refund'
 import type { AuditRow } from './audit'
@@ -75,6 +76,8 @@ export type LocalApi = {
   dayData(dayId: string): Promise<DayData>
   listDays(limit: number): Promise<DayInfo[]>
   topProductIds(limit: number): Promise<string[]> // most sold on this till, best first
+  getOffers(): Promise<Offer[]>
+  setOffers(offers: Offer[]): Promise<void>
   getParked(): Promise<ParkedSale[]>
   setParked(parked: ParkedSale[]): Promise<void>
 }

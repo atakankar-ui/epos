@@ -254,3 +254,10 @@ input:focus-visible, button:focus-visible, select:focus-visible, textarea:focus-
 .quick.three { grid-template-columns: repeat(3, 1fr); }
 .quick .tab { border-radius: 10px; min-height: 52px; padding: 0 6px; font-size: 0.8rem; }
 .done .split.two { width: 100%; }
+
+/* ---------- Offers in Setup ---------- */
+.add-offer { display: grid; grid-template-columns: 1fr 2fr; gap: 10px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chips button { min-height: 44px; border-radius: 999px; background: var(--brand-soft); border-color: var(--brand); color: var(--brand); font-size: 0.85rem; }
+
+.name small.off { color: #15803d; font-weight: 600; }

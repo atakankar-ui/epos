@@ -9,6 +9,7 @@ import type { DayInfo, Report } from '../shared/report'
 import { refundReceiptNumber, type RefundDraft, type RefundRecord, type Refunded } from '../shared/refund'
 import type { AuditRow } from '../shared/audit'
 import type { Staff } from '../shared/staff'
+import type { Offer } from '../shared/offers'
 import { withReceipt, type SaleDraft, type SaleRecord } from '../shared/sale'
 
 export class LocalDb {
@@ -110,7 +111,7 @@ export class LocalDb {
     this.transaction(() => {
       const waiting = this.getState().waiting
       if (waiting > 0) throw new Error(`${waiting} sales or records are still waiting to be sent. Connect to the internet and send them first.`)
-      this.db.exec("delete from meta where key in ('binding', 'products_synced_at', 'shop_details', 'staff', 'parked'); delete from products;")
+      this.db.exec("delete from meta where key in ('binding', 'products_synced_at', 'shop_details', 'staff', 'parked', 'offers'); delete from products;")
     })
   }
 
@@ -327,6 +328,16 @@ export class LocalDb {
       where json_extract(i.value, '$.product_id') is not null and json_extract(i.value, '$.voided') = 0
       group by product order by sold desc, product limit ?`).all(Math.max(1, Math.min(100, Math.floor(limit)))) as Array<{ product: string }>
     return rows.map((r) => r.product)
+  }
+
+  // ---------- multi-buy offers (a copy, so they work offline) ----------
+  getOffers(): Offer[] {
+    const raw = this.getMeta('offers')
+    return raw ? (JSON.parse(raw) as Offer[]) : []
+  }
+
+  setOffers(offers: Offer[]): void {
+    this.setMeta('offers', JSON.stringify(offers))
   }
 
   // ---------- parked sales ----------

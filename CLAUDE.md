@@ -55,6 +55,18 @@ Build one phase at a time and end each with: what was built, what to test, decis
   the basket, then Menu, manager approval, cash back; `refunds.sale_id` is null. Refunds give back
   `line_total / quantity` per unit, so a discounted line refunds what was actually paid.
 
+- **v0.12.0**: **Receipts page** (`screens/Receipts.tsx`, Menu): any past sale made on this till, print a copy
+  or a **gift receipt** (`buildReceipt({gift: true})`: items and quantities, never a price). **Products at the
+  till** (`lib/productEdit.ts`, `screens/ProductForm.tsx`): an unknown barcode offers "Add it as a new product";
+  Menu has "Fix the selected product". Both write to the shared `products` table (online only, manager once
+  staff exist, and only when the sign-in's `current_org()` is this till's shop), then update the local copy with
+  `upsertProduct`. VAT is written as `vat_code` '20' / '5' / 'Z'; a fixed name clears `till_name`.
+  **Multi-buy offers** (`shared/offers.ts`, `lib/offers.ts`, `screens/OffersCard.tsx`): tables `offers` and
+  `offer_products` (retail-aid migration `20260717000059_phase61.sql`; until it is applied the till simply has
+  no offers). `applyOffers(basket, offers)` is recomputed from scratch on every basket change in `Selling.tsx`
+  and sets `line.offer`; never store it as state. Offer saving + manager discount = `sale_items.discount_amount`;
+  the offer's name is kept only in the local sale record (`record.offers`) for the receipt.
+
 - **Hardware**: `shared/receipt.ts` builds a receipt as plain lines; `shared/escpos.ts` turns lines into text
   (preview, tests) or ESC/POS bytes (PC437, so `£` is 0x9C). `main/printer.ts` sends bytes: network printers by
   TCP 9100; Windows-installed (USB) printers RAW through winspool via a PowerShell script (no native module);

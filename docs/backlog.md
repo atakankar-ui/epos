@@ -15,20 +15,21 @@ order the first shop asks for it.
 - [ ] Quick-tap buttons the shop chooses and arranges itself (name, colour, tab, order). v0.10.0 has a first
       version with no setup: a "No barcode" tab (products with a price and no barcode) and a "Most sold" tab.
 - [x] Discounts: percentage or amount off a line or the whole sale (v0.11.0)
-- [ ] Multi-buy offers (3 for £2.50) (needs a database change)
+- [x] Multi-buy offers: X for £Y on one product or mix-and-match (v0.12.0; needs phase 61 applied)
 - [x] Park a sale and bring it back (v0.11.0)
 - [ ] Age check prompt for alcohol and tobacco (needs a database change)
 - [x] Split payment (part cash, part card) (v0.11.0)
 - [x] Refunds without a receipt (v0.11.0)
 - [ ] Cashback, "paid out" from the drawer, and cash lifts to the safe
 - [ ] Customer-facing display (second screen showing the total)
-- [ ] Gift receipt (no prices) and email receipt
+- [x] Gift receipt (no prices) (v0.12.0)
+- [ ] Email receipt
 - [ ] Deposit / bottle-scheme returns
-- [ ] Reprint any past receipt
+- [x] Reprint any past receipt made on this till (v0.12.0)
 
 ## 3. Products at the till
 
-- [ ] Add or fix a product on the spot when a barcode is not found (name, price, VAT)
+- [x] Add or fix a product on the spot when a barcode is not found (name, price, VAT) (v0.12.0)
 - [ ] Weighed and price-embedded barcodes (deli and produce labels)
 - [ ] Case and multi-pack barcodes that sell as several units
 

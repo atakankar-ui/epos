@@ -91,6 +91,17 @@ Do the whole list there once, then connect the till to the real shop.
 - [ ] Scan an item a customer is returning with no receipt. **Menu → Refund the items in the basket (no
       receipt)**: manager PIN, reason, drawer opens, slip says "No receipt".
 
+## 7c. Receipts, products and offers
+
+- [ ] Scan a barcode the shop does not have: choose **Add it as a new product**, type name and price, pick
+      the VAT rate. It goes in the basket, and scans normally the next time.
+- [ ] Tap that line, **Menu → Fix the selected product**: change the price. The line updates, and Retail Aid
+      shows the new price.
+- [ ] After a sale, press **Gift receipt**: it prints the items with no prices.
+- [ ] **Menu → Receipts**: open an earlier receipt, **Print a copy**.
+- [ ] **Menu → Setup → Multi-buy offers**: add "3 for" a price on a product you stock. Scan three: the saving
+      comes off by itself and shows on the receipt. Scan a fourth: it is full price.
+
 ## 8. No internet
 
 - [ ] Unplug the network cable or switch Wi-Fi off. Within about 15 seconds the top bar turns amber:
@@ -127,5 +138,5 @@ Do the whole list there once, then connect the till to the real shop.
 ## Not in this version
 
 - A link between the till and the card machine: the cashier types the amount into the card machine by hand.
-- Multi-buy offers, age checks, weighed items, loyalty, customer accounts, stock levels.
+- Age checks, weighed items, loyalty, customer accounts, stock levels.
 - Viewing Z reports inside the Retail Aid app.

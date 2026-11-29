@@ -22,6 +22,8 @@ export type Line = {
   priceKeyed: boolean // true when the cashier typed the price (no price on the product)
   originalUnitPence?: number // set when a manager changed the price on this line
   discount?: LineDiscount
+  // A multi-buy saving on this line, worked out by applyOffers() (see offers.ts), never set by hand.
+  offer?: { name: string; pence: number }
 }
 
 export type Basket = { lines: Line[] }
@@ -33,15 +35,21 @@ export function lineGrossPence(line: Line): number {
   return line.voided ? 0 : line.unitPence * line.qty
 }
 
+// Taken off by a multi-buy offer.
+export function lineOfferPence(line: Line): number {
+  return line.voided || !line.offer ? 0 : Math.min(line.offer.pence, lineGrossPence(line))
+}
+
+// Taken off by a discount a manager gave. It comes after any offer: 10% off means 10% off the offer price.
 export function lineDiscountPence(line: Line): number {
   if (line.voided || !line.discount) return 0
-  const gross = lineGrossPence(line)
-  return line.discount.kind === 'percent' ? Math.round((gross * line.discount.value) / 100) : Math.min(line.discount.pence, gross)
+  const afterOffer = lineGrossPence(line) - lineOfferPence(line)
+  return line.discount.kind === 'percent' ? Math.round((afterOffer * line.discount.value) / 100) : Math.min(line.discount.pence, afterOffer)
 }
 
 // What the customer pays for the line.
 export function lineTotalPence(line: Line): number {
-  return lineGrossPence(line) - lineDiscountPence(line)
+  return lineGrossPence(line) - lineOfferPence(line) - lineDiscountPence(line)
 }
 
 // Prices include VAT, so the VAT inside a price is price x rate / (1 + rate).
@@ -157,15 +165,16 @@ export function discountAll(basket: Basket, discount: LineDiscount | null): Bask
   if (!discount || discount.kind === 'percent') {
     for (const l of live) share.set(l.id, discount)
   } else {
-    const gross = live.reduce((s, l) => s + lineGrossPence(l), 0)
+    const price = (l: Line) => lineGrossPence(l) - lineOfferPence(l) // what the line costs before this discount
+    const gross = live.reduce((s, l) => s + price(l), 0)
     const off = Math.min(discount.pence, gross)
     let given = 0
     for (const l of live) {
-      const part = gross === 0 ? 0 : Math.floor((off * lineGrossPence(l)) / gross)
+      const part = gross === 0 ? 0 : Math.floor((off * price(l)) / gross)
       given += part
       share.set(l.id, part > 0 ? { kind: 'amount', pence: part } : null)
     }
-    const biggest = [...live].sort((a, b) => lineGrossPence(b) - lineGrossPence(a))[0]
+    const biggest = [...live].sort((a, b) => price(b) - price(a))[0]
     if (biggest && off - given > 0) {
       const had = share.get(biggest.id)
       share.set(biggest.id, { kind: 'amount', pence: (had && had.kind === 'amount' ? had.pence : 0) + (off - given) })
@@ -185,7 +194,8 @@ export type RateTotal = { rate: number; grossPence: number; vatPence: number; ne
 export type Totals = {
   totalPence: number // what the customer pays
   vatPence: number
-  discountPence: number // taken off by discounts, already left out of totalPence
+  discountPence: number // taken off by offers and discounts together, already left out of totalPence
+  offerPence: number // the part of that which came from multi-buy offers
   itemCount: number
   byRate: RateTotal[] // highest rate first
 }
@@ -196,13 +206,15 @@ export function totals(basket: Basket): Totals {
   let totalPence = 0
   let itemCount = 0
   let discountPence = 0
+  let offerPence = 0
   for (const line of basket.lines) {
     if (line.voided) continue
     const gross = lineTotalPence(line)
     const vat = lineVatPence(line)
     totalPence += gross
     itemCount += line.qty
-    discountPence += lineDiscountPence(line)
+    discountPence += lineDiscountPence(line) + lineOfferPence(line)
+    offerPence += lineOfferPence(line)
     const entry = byRate.get(line.vatRate) ?? { rate: line.vatRate, grossPence: 0, vatPence: 0, netPence: 0 }
     entry.grossPence += gross
     entry.vatPence += vat
@@ -210,7 +222,7 @@ export function totals(basket: Basket): Totals {
     byRate.set(line.vatRate, entry)
   }
   const list = [...byRate.values()].sort((a, b) => b.rate - a.rate)
-  return { totalPence, vatPence: list.reduce((sum, r) => sum + r.vatPence, 0), discountPence, itemCount, byRate: list }
+  return { totalPence, vatPence: list.reduce((sum, r) => sum + r.vatPence, 0), discountPence, offerPence, itemCount, byRate: list }
 }
 
 export function hasLiveLines(basket: Basket): boolean {

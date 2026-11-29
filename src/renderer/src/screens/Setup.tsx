@@ -9,6 +9,9 @@ import { SignInForm } from './SignIn'
 import { signOutQuietly } from './Till'
 import { PrinterCard, ReceiptDetailsCard } from './Hardware'
 import { StaffCard } from './StaffCard'
+import { OffersCard } from './OffersCard'
+import type { Offer } from '../../../shared/offers'
+import type { ProductIndex } from '../../../shared/products'
 import type { Staff } from '../../../shared/staff'
 
 const MARK: Record<Check['state'], string> = { ok: '✓', todo: '!', problem: '✕' }
@@ -25,6 +28,8 @@ export function Setup(props: {
   productsAt: string | null
   wrongShop: boolean
   staff: Staff[]
+  offers: Offer[]
+  index: ProductIndex | null
   onBack: () => void
   onSync: () => Promise<void>
   onDisconnected: () => void
@@ -132,6 +137,7 @@ export function Setup(props: {
       )}
 
       <StaffCard binding={binding} staff={props.staff} online={status.link === 'online'} onChanged={() => props.onSync()} />
+      <OffersCard binding={binding} offers={props.offers} index={props.index} online={status.link === 'online'} onChanged={() => props.onSync()} />
       <PrinterCard />
       <ReceiptDetailsCard binding={binding} />
 

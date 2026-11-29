@@ -61,7 +61,9 @@ export function buildReceipt(input: {
     const off = pence(item.discount_amount)
     lines.push({ kind: 'pair', left: item.name, right: formatPence(gross + off) })
     if (item.quantity !== 1) text(`  ${qty(item.quantity)} x ${formatPence(pence(item.unit_price))}`)
-    if (off > 0) lines.push({ kind: 'pair', left: '  Discount', right: `-${formatPence(off)}` })
+    const offer = record.offers?.[item.id]
+    if (offer) lines.push({ kind: 'pair', left: `  Offer ${offer.name}`, right: `-${formatPence(offer.pence)}` })
+    if (off - (offer?.pence ?? 0) > 0) lines.push({ kind: 'pair', left: '  Discount', right: `-${formatPence(off - (offer?.pence ?? 0))}` })
     const entry = byRate.get(item.vat_rate) ?? { gross: 0, vat: 0 }
     entry.gross += gross
     entry.vat += pence(item.vat_amount)

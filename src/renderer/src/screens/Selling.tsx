@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  addMiscItem, addProduct, discountAll, emptyBasket, hasLiveLines, lineDiscountPence, lineTotalPence, MAX_QTY,
+  addMiscItem, addProduct, discountAll, emptyBasket, hasLiveLines, lineDiscountPence, lineOfferPence, lineTotalPence, MAX_QTY,
   overridePrice, refreshLine, setDiscount, setQty, totals, voidLine,
   type Basket, type LineDiscount,
 } from '../../../shared/basket'
@@ -10,6 +10,7 @@ import type { Tender as TenderType } from '../../../shared/sale'
 import { Tender } from './Tender'
 import { DISCOUNT_REASONS, NO_SALE_REASONS, OVERRIDE_REASONS, REFUND_REASONS, VOID_REASONS } from '../../../shared/audit'
 import type { ParkedSale } from '../../../shared/local'
+import { applyOffers, type Offer } from '../../../shared/offers'
 import type { Answer } from './Approval'
 import { ProductForm } from './ProductForm'
 import type { ProductInput } from '../lib/productEdit'
@@ -28,8 +29,9 @@ function tileColour(name: string): string {
 }
 const MAX_ENTRY = 14 // the longest barcode a scanner sends
 
-export function Selling({ index, onPay, onLooseRefund, onSaveProduct, onReceipts, online, tillId, tools, blocked, onRefund, onReports, onLock, onSetup, menu, setMenu }: {
+export function Selling({ index, offers, onPay, onLooseRefund, onSaveProduct, onReceipts, online, tillId, tools, blocked, onRefund, onReports, onLock, onSetup, menu, setMenu }: {
   index: ProductIndex
+  offers: Offer[] // the shop's multi-buy offers
   // Saves the sale on this PC and returns its receipt number.
   onPay: (basket: Basket, tender: TenderType | TenderType[], saleId?: string) => Promise<{ receiptNo: string; saleId: string }>
   // Refunds what is in the basket, in cash, with no receipt.
@@ -50,7 +52,9 @@ export function Selling({ index, onPay, onLooseRefund, onSaveProduct, onReceipts
 }) {
   // The basket and which line is selected change together, so they live together.
   const [sale, setSale] = useState<{ basket: Basket; selectedId: string | null }>({ basket: emptyBasket, selectedId: null })
-  const { basket, selectedId } = sale
+  // Offers are worked out fresh from what is in the basket, every time it changes.
+  const basket = useMemo(() => applyOffers(sale.basket, offers), [offers, sale.basket])
+  const selectedId = sale.selectedId
   const setSelectedId = (id: string | null) => setSale((current) => ({ ...current, selectedId: id }))
   const [entry, setEntry] = useState('') // digits typed or scanned so far
   const [message, setMessage] = useState<Message | null>(null)
@@ -358,8 +362,14 @@ export function Selling({ index, onPay, onLooseRefund, onSaveProduct, onReceipts
                     <small>
                       {line.voided ? 'VOID · ' : ''}
                       {formatPence(line.unitPence)} each{line.originalUnitPence !== undefined && ` (was ${formatPence(line.originalUnitPence)})`} · VAT {formatRate(line.vatRate)}
-                      {lineDiscountPence(line) > 0 && <b className="off"> · {line.discount?.kind === 'percent' ? `${line.discount.value}% off, ` : ''}saves {formatPence(lineDiscountPence(line))}</b>}
                     </small>
+                    {(lineOfferPence(line) > 0 || lineDiscountPence(line) > 0) && (
+                      <small className="off">
+                        {lineOfferPence(line) > 0 && `${line.offer?.name}, saves ${formatPence(lineOfferPence(line))}`}
+                        {lineOfferPence(line) > 0 && lineDiscountPence(line) > 0 && ' · '}
+                        {lineDiscountPence(line) > 0 && `${line.discount?.kind === 'percent' ? `${line.discount.value}% off, ` : 'Discount, '}saves ${formatPence(lineDiscountPence(line))}`}
+                      </small>
+                    )}
                   </span>
                   <span className="amount">{formatPence(line.voided ? line.unitPence * line.qty : lineTotalPence(line))}</span>
                 </button>
@@ -504,7 +514,7 @@ export function Selling({ index, onPay, onLooseRefund, onSaveProduct, onReceipts
                 <button onClick={() => void applyDiscount(discounting, { kind: 'amount', pence: Number(entry) })}>{formatPence(Number(entry))} off</button>
               </div>
             ) : <p className="muted">For any other amount: close this, type the number on the keypad, then press Discount again.</p>}
-            {(discounting === 'line' ? !!selected?.discount : sums.discountPence > 0) && <button className="danger" onClick={() => void applyDiscount(discounting, null)}>Remove the discount</button>}
+            {(discounting === 'line' ? !!selected?.discount : basket.lines.some((l) => !l.voided && l.discount)) && <button className="danger" onClick={() => void applyDiscount(discounting, null)}>Remove the discount</button>}
             <button onClick={() => setDiscounting(null)}>Cancel</button>
           </div>
         </div>

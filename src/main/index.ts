@@ -10,6 +10,7 @@ import type { SaleDraft } from '../shared/sale'
 import type { RefundDraft } from '../shared/refund'
 import type { AuditRow } from '../shared/audit'
 import type { Staff } from '../shared/staff'
+import type { Offer } from '../shared/offers'
 
 function createWindow(): void {
   const win = new BrowserWindow({
@@ -94,6 +95,8 @@ function registerLocalStorage(): void {
   ipcMain.handle('local:dayData', (_e, dayId: string) => db.dayData(dayId))
   ipcMain.handle('local:listDays', (_e, limit: number) => db.listDays(limit))
   ipcMain.handle('local:topProductIds', (_e, limit: number) => db.topProductIds(limit))
+  ipcMain.handle('local:getOffers', () => db.getOffers())
+  ipcMain.handle('local:setOffers', (_e, offers: Offer[]) => db.setOffers(Array.isArray(offers) ? offers : []))
   ipcMain.handle('local:getParked', () => db.getParked())
   ipcMain.handle('local:setParked', (_e, parked: ParkedSale[]) => db.setParked(Array.isArray(parked) ? parked.slice(0, 20) : []))
   ipcMain.handle('local:markOtherSynced', (_e, id: string) => db.markOtherSynced(id))
