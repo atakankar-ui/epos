@@ -6,6 +6,8 @@ import { refreshProducts } from '../lib/connect'
 import { pullShopDetails } from '../lib/shopDetails'
 import { pullStaff } from '../lib/staff'
 import { pullOffers } from '../lib/offers'
+import { pullButtons } from '../lib/buttons'
+import type { QuickButton } from '../../../shared/buttons'
 import type { Offer } from '../../../shared/offers'
 import { syncOnce, type SyncStatus } from '../lib/sync'
 import { buildIndex, type ProductIndex } from '../../../shared/products'
@@ -48,6 +50,7 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
   const [setup, setSetup] = useState(false)
   const [staff, setStaff] = useState<Staff[]>([])
   const [offers, setOffers] = useState<Offer[]>([])
+  const [buttons, setButtons] = useState<QuickButton[]>([])
   const [current, setCurrent] = useState<Staff | null>(null)
   const [asking, setAsking] = useState<{ ask: Ask; resolve: (a: Answer | null) => void } | null>(null)
   const [refunding, setRefunding] = useState(false)
@@ -63,6 +66,7 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
   const loadLocal = useCallback(async () => {
     const [products, state, people, openDay, deals] = await Promise.all([window.till.local.getProducts(), window.till.local.getState(), window.till.local.getStaff(), window.till.local.currentDay(), window.till.local.getOffers()])
     setOffers(deals)
+    setButtons(await window.till.local.getButtons())
     setDay(openDay)
     setIndex(buildIndex(products))
     setProductsAt(state.productsSyncedAt)
@@ -87,6 +91,7 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
           await pullShopDetails(binding)
           await pullStaff(binding)
           await pullOffers(binding).catch(() => undefined) // a shop whose database has no offers yet simply has none
+          await pullButtons(binding).catch(() => undefined) // likewise for product buttons
           await loadLocal()
         }
       }
@@ -172,7 +177,7 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
   if (setup) {
     return (
       <Setup
-        binding={binding} status={status} productsAt={productsAt} wrongShop={wrongShop} staff={staff} offers={offers} index={index}
+        binding={binding} status={status} productsAt={productsAt} wrongShop={wrongShop} staff={staff} offers={offers} buttons={buttons} index={index}
         onBack={() => setSetup(false)} onSync={() => sync(true)} onDisconnected={onDisconnected}
       />
     )
@@ -210,7 +215,7 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
         <StartDay tools={tools} onStarted={(d) => { setDay(d); setStatus((s) => ({ ...s, waiting: s.waiting + 1 })); void sync() }} onReports={() => setReporting(true)} />
       ) : (
         <Selling
-          index={index} offers={offers} onPay={completeSale} onLooseRefund={looseRefund} onSaveProduct={saveProduct} onReceipts={() => setReceipts(true)} online={status.link === 'online'} tillId={binding.tillId}
+          index={index} offers={offers} buttons={buttons} onPay={completeSale} onLooseRefund={looseRefund} onSaveProduct={saveProduct} onReceipts={() => setReceipts(true)} online={status.link === 'online'} tillId={binding.tillId}
           tools={tools} blocked={!!asking || refunding || reporting || receipts}
           onRefund={() => setRefunding(true)} onReports={() => setReporting(true)}
           onSetup={() => setSetup(true)} menu={menu} setMenu={setMenu} onLock={current ? () => setCurrent(null) : undefined}

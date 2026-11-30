@@ -7,6 +7,7 @@ export type Product = {
   barcode: string | null
   pricePence: number | null // null = no selling price set yet
   vatRate: number | null // null = no VAT code set yet
+  minAge?: number // set (18, sometimes 16) on things the till must do an age check for
 }
 
 // The row shape the database sends.
@@ -17,6 +18,7 @@ export type ProductRow = {
   barcode: string | null
   retail_price: number | string | null
   vat_rate: number | string | null
+  min_age?: number | null
 }
 
 export function toProduct(row: ProductRow): Product {
@@ -28,6 +30,7 @@ export function toProduct(row: ProductRow): Product {
     barcode: row.barcode && row.barcode.trim() ? row.barcode.trim() : null,
     pricePence: price !== null && price > 0 ? price : null,
     vatRate: rate !== null && Number.isFinite(rate) ? rate : null,
+    ...(row.min_age ? { minAge: Number(row.min_age) } : {}),
   }
 }
 
@@ -55,6 +58,17 @@ export function buildIndex(products: Product[]): ProductIndex {
     byBarcode,
     searchText: products.map((p) => `${p.name} ${p.barcode ?? ''}`.toLowerCase()),
   }
+}
+
+// Every product whose name (or barcode) has all the words typed. For marking many products at once.
+export function matchAll(index: ProductIndex, query: string, limit = 2000): Product[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  if (words.length === 0) return []
+  const out: Product[] = []
+  for (let i = 0; i < index.all.length && out.length < limit; i++) {
+    if (words.every((w) => index.searchText[i].includes(w))) out.push(index.all[i])
+  }
+  return out
 }
 
 export function findByBarcode(index: ProductIndex, code: string): Product | null {

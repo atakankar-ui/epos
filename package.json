@@ -1,6 +1,6 @@
 {
   "name": "epos-till",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "description": "Till (EPOS) for independent UK shops. Shares its database with Retail Aid.",
   "private": true,
   "main": "./out/main/index.js",

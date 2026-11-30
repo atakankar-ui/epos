@@ -21,6 +21,7 @@ export function ProductForm({ title, barcode, product, online, onSave, onCancel 
   const [name, setName] = useState(product?.name ?? '')
   const [price, setPrice] = useState(product?.pricePence ? (product.pricePence / 100).toFixed(2) : '')
   const [vatRate, setVatRate] = useState<ProductInput['vatRate'] | null>(product?.vatRate === 0.2 || product?.vatRate === 0.05 || product?.vatRate === 0 ? product.vatRate : null)
+  const [ageCheck, setAgeCheck] = useState(!!product?.minAge)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const pence = typedPounds(price)
@@ -39,7 +40,9 @@ export function ProductForm({ title, barcode, product, online, onSave, onCancel 
     setBusy(true)
     setError(null)
     try {
-      await onSave({ name, barcode, pricePence: pence, vatRate })
+      // Only mention the age when it is being set or cleared, so an untouched form changes nothing about it.
+      const minAge = ageCheck ? product?.minAge ?? 18 : product?.minAge ? null : undefined
+      await onSave({ name, barcode, pricePence: pence, vatRate, ...(minAge !== undefined ? { minAge } : {}) })
     } catch (err) {
       setError((err as Error).message)
       setBusy(false)
@@ -62,6 +65,7 @@ export function ProductForm({ title, barcode, product, online, onSave, onCancel 
             {RATES.map((r) => <button key={r.rate} className={vatRate === r.rate ? 'tab on' : 'tab'} onClick={() => setVatRate(r.rate)}>{r.label}</button>)}
           </div>
         </div>
+        <label className="tick"><input type="checkbox" data-testid="product-age" checked={ageCheck} onChange={(e) => setAgeCheck(e.target.checked)} />Needs an age check (18+): alcohol, tobacco, vapes, lottery</label>
         {!online && <p className="error">The till is offline. Products are saved online, so this has to wait for the internet.</p>}
         {error && <p className="error" role="alert">{error}</p>}
         <button className="primary take" onClick={() => void save()} disabled={busy || !online}>{busy ? 'Saving…' : product ? 'Save the changes' : 'Save and sell it'}</button>

@@ -261,3 +261,15 @@ input:focus-visible, button:focus-visible, select:focus-visible, textarea:focus-
 .chips button { min-height: 44px; border-radius: 999px; background: var(--brand-soft); border-color: var(--brand); color: var(--brand); font-size: 0.85rem; }
 
 .name small.off { color: #15803d; font-weight: 600; }
+
+/* ---------- Product buttons and age checks ---------- */
+.tab-name { font-weight: 700; margin: 6px 0 4px; }
+.swatch { display: inline-block; width: 16px; height: 16px; border-radius: 4px; margin-right: 8px; vertical-align: -2px; border: 1px solid var(--line); }
+.staff .name { display: block; }
+.staff .name small { display: block; }
+.swatches { display: flex; gap: 8px; flex-wrap: wrap; }
+.swatches button { width: 52px; min-height: 52px; padding: 0; border: 2px solid var(--line); }
+.swatches button.on { border-color: var(--brand); outline: 3px solid var(--brand-soft); }
+.staff.short li { padding: 4px 14px; }
+.change.age { color: var(--bad); }
+.tabs { flex-wrap: wrap; }

@@ -29,6 +29,8 @@ const products = [
   { id: 'a5', name: 'Mystery Tin', till_name: null, barcode: '444', retail_price: 0.99, vat_rate: null },
   { id: 'a6', name: 'Bread roll', till_name: null, barcode: null, retail_price: 0.45, vat_rate: 0 },
   { id: 'a7', name: 'Daily Mirror', till_name: null, barcode: null, retail_price: 1.3, vat_rate: 0 },
+  { id: 'a8', name: 'Smirnoff Vodka 70cl', till_name: null, barcode: '555', retail_price: 16.99, vat_rate: 0.2, min_age: null },
+  { id: 'a9', name: 'Glens Vodka 35cl', till_name: null, barcode: '556', retail_price: 9.99, vat_rate: 0.2, min_age: null },
 ]
 for (let i = products.length; i < 2304; i++) products.push({ id: `f${String(i).padStart(5, '0')}`, name: `Filler product ${i}`, till_name: null, barcode: String(9000000000000 + i), retail_price: 1, vat_rate: null })
 
@@ -44,6 +46,7 @@ const server = {
   shopSettings: [],
   productWrites: [],
   offers: [], // multi-buy offers, each with its offer_products
+  buttons: [], // the shop's product buttons
 }
 
 function handle(route) {
@@ -55,6 +58,11 @@ function handle(route) {
   if (p === '/rest/v1/rpc/current_org') return json(route, server.actingOrg)
   if (p === '/rest/v1/orgs') return json(route, { id: org, name: 'Corner Test Shop' })
   if (p === '/rest/v1/memberships') return json(route, { role: 'buyer' })
+  if (p === '/rest/v1/products' && req.method() === 'PATCH' && (url.searchParams.get('id') ?? '').startsWith('in.')) { // many products marked for an age check at once
+    const ids = url.searchParams.get('id').slice(4, -1).split(','), body = req.postDataJSON(), hit = products.filter((x) => ids.includes(x.id))
+    hit.forEach((x) => Object.assign(x, body))
+    return json(route, hit.map((x) => ({ id: x.id })))
+  }
   if (p === '/rest/v1/products' && (req.method() === 'POST' || req.method() === 'PATCH')) { // a product added or corrected at the till
     const body = req.postDataJSON(), rate = { 20: 0.2, 5: 0.05, Z: 0 }[body.vat_code]
     let row
@@ -75,6 +83,13 @@ function handle(route) {
       return json(route, till, 201)
     }
     return json(route, server.tills)
+  }
+  if (p === '/rest/v1/quick_buttons') {
+    const id = (url.searchParams.get('id') ?? '').replace('eq.', '')
+    if (req.method() === 'POST') { const row = { id: `button-${server.buttons.length + 1}`, ...req.postDataJSON() }; server.buttons.push(row); return json(route, [{ id: row.id }], 201) }
+    if (req.method() === 'DELETE') { server.buttons = server.buttons.filter((b) => b.id !== id); return json(route, [{ id }]) }
+    if (req.method() === 'PATCH') { Object.assign(server.buttons.find((b) => b.id === id), req.postDataJSON()); return json(route, [{ id }]) }
+    return json(route, [...server.buttons].sort((a, b) => a.position - b.position))
   }
   if (p === '/rest/v1/offers') {
     if (req.method() === 'POST') { const row = { id: `offer-${server.offers.length + 1}`, offer_products: [], ...req.postDataJSON() }; server.offers.push(row); return json(route, [{ id: row.id }], 201) }
@@ -467,6 +482,41 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   await openSetup(); await win.click('.staff >> text=Remove >> nth=-1'); await win.waitForSelector('text=3 for £2.50 removed.'); assert.equal(server.offers.length, 0)
   await win.click('text=Back to till'); await scan('9000000000100'); await scan('9000000000100'); await scan('9000000000100'); await totalIs('£3.00')
   await win.click('text=Void sale'); await because('Scanned by mistake'); step('remove the offer in Setup: the till stops applying it')
+
+  // ----- the shop's own product buttons -----
+  assert.deepEqual(await win.locator('.tabs .tab').allInnerTexts(), ['No barcode', 'Most sold', 'Search'])
+  await openSetup()
+  const addButton = async (name, tab, swatch) => {
+    await win.fill('[data-testid=button-search]', name); await win.locator(`.results button:has-text("${name}")`).first().click()
+    await win.fill('[data-testid=button-tab]', tab); if (swatch) await win.click(`.swatches button >> nth=${swatch}`)
+    await win.click('text=Add this button'); await win.waitForSelector(`text=${name} added to ${tab}.`)
+  }
+  await addButton('Bread roll', 'Bakery'); await addButton('Daily Mirror', 'Papers', 1); await addButton('Mystery Tin', 'Bakery', 2)
+  assert.deepEqual(server.buttons.map((b) => [b.product_id, b.tab, b.colour, b.position, b.org_id]), [['a6', 'Bakery', '#fef3c7', 1, org], ['a7', 'Papers', '#e0f2fe', 2, org], ['a5', 'Bakery', '#dcfce7', 3, org]])
+  await win.click('.staff li:has-text("Mystery Tin") >> text=Move earlier'); await win.waitForSelector('text=Mystery Tin moved earlier.'); await shot('buttons-setup')
+  step('Setup: three product buttons on two tabs, with colours; one moved earlier')
+  await win.click('text=Back to till')
+  assert.deepEqual(await win.locator('.tabs .tab').allInnerTexts(), ['Bakery', 'Papers', 'Most sold', 'Search'])
+  assert.deepEqual(await win.locator('.tile span').allInnerTexts(), ['Mystery Tin', 'Bread roll'])
+  await win.click('.tabs >> text=Papers'); assert.deepEqual(await win.locator('.tile span').allInnerTexts(), ['Daily Mirror'])
+  await win.click('.tile >> text=Daily Mirror'); await totalIs('£1.30'); await win.click('.tabs >> text=Bakery'); await win.click('.tile >> text=Bread roll'); await totalIs('£1.75'); await shot('buttons-till')
+  await win.click('text=Void sale'); await because('Scanned by mistake'); step('the till shows the shop\'s own tabs and buttons in order; one tap sells')
+
+  // ----- age checks -----
+  await scan('555'); await totalIs('£16.99'); await win.click('text=Void sale'); await because('Scanned by mistake') // not marked yet: no question
+  await openSetup(); await win.fill('[data-testid=age-search]', 'vodka')
+  assert.equal(await win.textContent('[data-testid=age-found]'), '2 found: 0 already 18+, 2 not.'); await win.click('text=Mark these 2 as 18+'); await win.waitForSelector('text=2 marked as 18+.')
+  assert.deepEqual(products.filter((x) => x.min_age).map((x) => [x.id, x.min_age]), [['a8', 18], ['a9', 18]]); await win.waitForSelector('text=2 found: 2 already 18+, 0 not.'); await shot('age-setup')
+  step('Setup: search "vodka" and mark everything found as 18+ in one go')
+  await win.click('text=Back to till')
+  await scan('555'); await win.waitForSelector('text=Age check'); assert.equal(await win.textContent('[data-testid=age]'), '18+'); await shot('age-check')
+  await scan('5000112637922'); await win.keyboard.press('Enter'); await win.waitForTimeout(200); assert.equal(await total(), '£0.00') // a scan or Enter cannot pass it
+  await win.click('text=No proof of age: do not sell'); await win.waitForFunction(() => document.querySelector('.message')?.textContent.includes('Not sold: Smirnoff Vodka 70cl'))
+  assert.equal(await total(), '£0.00'); for (let i = 0; i < 50 && audits('age_refused').length === 0; i++) await win.waitForTimeout(200)
+  assert.deepEqual(audits('age_refused').map((a) => [a.details.name, a.details.min_age, a.staff_id]), [['Smirnoff Vodka 70cl', 18, 'staff-1']]); step('age check: refused, nothing is sold and the refusal is logged')
+  await scan('555'); await win.click('text=Old enough: sell it'); await totalIs('£16.99'); await scan('556'); await totalIs('£26.98'); assert.equal(await win.locator('text=Age check').count(), 0); step('age check passed once: a second age-restricted item in the same sale is not asked about')
+  await win.click('text=Void sale'); await because('Scanned by mistake'); await scan('556'); await win.waitForSelector('text=Age check'); await win.click('text=Old enough: sell it'); await totalIs('£9.99')
+  await win.click('text=Void sale'); await because('Scanned by mistake'); step('the next sale asks again')
 
   fs.rmSync(printJobs, { recursive: true, force: true }) // the printer "breaks"
   await scan('5000112637922'); await win.click('.pay.by-cash'); await win.click('.quick >> text=Exact')

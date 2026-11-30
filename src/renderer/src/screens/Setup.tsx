@@ -10,6 +10,8 @@ import { signOutQuietly } from './Till'
 import { PrinterCard, ReceiptDetailsCard } from './Hardware'
 import { StaffCard } from './StaffCard'
 import { OffersCard } from './OffersCard'
+import { AgeCard, ButtonsCard } from './ButtonsCard'
+import type { QuickButton } from '../../../shared/buttons'
 import type { Offer } from '../../../shared/offers'
 import type { ProductIndex } from '../../../shared/products'
 import type { Staff } from '../../../shared/staff'
@@ -29,6 +31,7 @@ export function Setup(props: {
   wrongShop: boolean
   staff: Staff[]
   offers: Offer[]
+  buttons: QuickButton[]
   index: ProductIndex | null
   onBack: () => void
   onSync: () => Promise<void>
@@ -137,6 +140,8 @@ export function Setup(props: {
       )}
 
       <StaffCard binding={binding} staff={props.staff} online={status.link === 'online'} onChanged={() => props.onSync()} />
+      <ButtonsCard binding={binding} buttons={props.buttons} index={props.index} online={status.link === 'online'} onChanged={() => props.onSync()} />
+      <AgeCard binding={binding} index={props.index} online={status.link === 'online'} onChanged={() => props.onSync()} />
       <OffersCard binding={binding} offers={props.offers} index={props.index} online={status.link === 'online'} onChanged={() => props.onSync()} />
       <PrinterCard />
       <ReceiptDetailsCard binding={binding} />

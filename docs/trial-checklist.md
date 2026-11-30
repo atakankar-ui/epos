@@ -102,6 +102,15 @@ Do the whole list there once, then connect the till to the real shop.
 - [ ] **Menu → Setup → Multi-buy offers**: add "3 for" a price on a product you stock. Scan three: the saving
       comes off by itself and shows on the receipt. Scan a fourth: it is full price.
 
+## 7d. Product buttons and age checks
+
+- [ ] **Menu → Setup → Product buttons**: add bread, a newspaper and a carrier bag under tabs you name. Back
+      on the till the tabs and buttons appear; one tap sells.
+- [ ] **Menu → Setup → Age checks**: search "vodka" (then beer, wine, cigarette, vape), read the list, and
+      mark them all as 18+.
+- [ ] Scan one of them: the till asks for an age check. **Old enough** adds it; a second one in the same sale
+      is not asked about. **No proof of age** sells nothing and logs the refusal.
+
 ## 8. No internet
 
 - [ ] Unplug the network cable or switch Wi-Fi off. Within about 15 seconds the top bar turns amber:
@@ -138,5 +147,5 @@ Do the whole list there once, then connect the till to the real shop.
 ## Not in this version
 
 - A link between the till and the card machine: the cashier types the amount into the card machine by hand.
-- Age checks, weighed items, loyalty, customer accounts, stock levels.
+- Weighed items, loyalty, customer accounts, stock levels.
 - Viewing Z reports inside the Retail Aid app.

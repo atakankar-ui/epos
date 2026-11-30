@@ -10,6 +10,7 @@ import { refundReceiptNumber, type RefundDraft, type RefundRecord, type Refunded
 import type { AuditRow } from '../shared/audit'
 import type { Staff } from '../shared/staff'
 import type { Offer } from '../shared/offers'
+import type { QuickButton } from '../shared/buttons'
 import { withReceipt, type SaleDraft, type SaleRecord } from '../shared/sale'
 
 export class LocalDb {
@@ -49,6 +50,9 @@ export class LocalDb {
       -- Trading days on this till. At most one is open (closed_at is null).
       create table if not exists days (id text primary key, z_number integer not null, opened_at text not null, closed_at text, payload text not null);
     `)
+    // Tills installed before age checks existed have a products table without the age column: add it.
+    const columns = this.db.prepare('pragma table_info(products)').all() as Array<{ name: string }>
+    if (!columns.some((c) => c.name === 'min_age')) this.db.exec('alter table products add column min_age integer')
   }
 
   getMeta(key: string): string | null {
@@ -111,30 +115,30 @@ export class LocalDb {
     this.transaction(() => {
       const waiting = this.getState().waiting
       if (waiting > 0) throw new Error(`${waiting} sales or records are still waiting to be sent. Connect to the internet and send them first.`)
-      this.db.exec("delete from meta where key in ('binding', 'products_synced_at', 'shop_details', 'staff', 'parked', 'offers'); delete from products;")
+      this.db.exec("delete from meta where key in ('binding', 'products_synced_at', 'shop_details', 'staff', 'parked', 'offers', 'buttons'); delete from products;")
     })
   }
 
   getProducts(): Product[] {
-    const rows = this.db.prepare('select id, name, barcode, price_pence, vat_rate from products').all() as Array<{
-      id: string; name: string; barcode: string | null; price_pence: number | null; vat_rate: number | null
+    const rows = this.db.prepare('select id, name, barcode, price_pence, vat_rate, min_age from products').all() as Array<{
+      id: string; name: string; barcode: string | null; price_pence: number | null; vat_rate: number | null; min_age: number | null
     }>
-    return rows.map((r) => ({ id: r.id, name: r.name, barcode: r.barcode, pricePence: r.price_pence, vatRate: r.vat_rate }))
+    return rows.map((r) => ({ id: r.id, name: r.name, barcode: r.barcode, pricePence: r.price_pence, vatRate: r.vat_rate, ...(r.min_age ? { minAge: r.min_age } : {}) }))
   }
 
   // Swap the whole product copy in one go: the till never sees a half-updated list.
   replaceProducts(products: Product[]): void {
     this.transaction(() => {
       this.db.exec('delete from products')
-      const insert = this.db.prepare('insert into products (id, name, barcode, price_pence, vat_rate) values (?, ?, ?, ?, ?)')
-      for (const p of products) insert.run(p.id, p.name, p.barcode, p.pricePence, p.vatRate)
+      const insert = this.db.prepare('insert into products (id, name, barcode, price_pence, vat_rate, min_age) values (?, ?, ?, ?, ?, ?)')
+      for (const p of products) insert.run(p.id, p.name, p.barcode, p.pricePence, p.vatRate, p.minAge ?? null)
       this.setMeta('products_synced_at', new Date().toISOString())
     })
   }
 
   upsertProduct(p: Product): void {
-    this.db.prepare('insert into products (id, name, barcode, price_pence, vat_rate) values (?, ?, ?, ?, ?) on conflict (id) do update set name = excluded.name, barcode = excluded.barcode, price_pence = excluded.price_pence, vat_rate = excluded.vat_rate')
-      .run(String(p.id), String(p.name), p.barcode, p.pricePence, p.vatRate)
+    this.db.prepare('insert into products (id, name, barcode, price_pence, vat_rate, min_age) values (?, ?, ?, ?, ?, ?) on conflict (id) do update set name = excluded.name, barcode = excluded.barcode, price_pence = excluded.price_pence, vat_rate = excluded.vat_rate, min_age = excluded.min_age')
+      .run(String(p.id), String(p.name), p.barcode, p.pricePence, p.vatRate, p.minAge ?? null)
   }
 
   // Give the sale the next receipt number and store it, as one step.
@@ -328,6 +332,16 @@ export class LocalDb {
       where json_extract(i.value, '$.product_id') is not null and json_extract(i.value, '$.voided') = 0
       group by product order by sold desc, product limit ?`).all(Math.max(1, Math.min(100, Math.floor(limit)))) as Array<{ product: string }>
     return rows.map((r) => r.product)
+  }
+
+  // ---------- product buttons (a copy, so they work offline) ----------
+  getButtons(): QuickButton[] {
+    const raw = this.getMeta('buttons')
+    return raw ? (JSON.parse(raw) as QuickButton[]) : []
+  }
+
+  setButtons(buttons: QuickButton[]): void {
+    this.setMeta('buttons', JSON.stringify(buttons))
   }
 
   // ---------- multi-buy offers (a copy, so they work offline) ----------

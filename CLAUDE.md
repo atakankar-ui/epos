@@ -19,7 +19,7 @@ Build one phase at a time and end each with: what was built, what to test, decis
 
 - **Look and layout** (Atakan chose mock-up "E", 25 Nov 2026; he expects to keep adjusting it): bright scheme
   only (no dark: the shops are bright), blue top bar, green = cash/confirm, blue = card/selected. Selling screen
-  is three columns: basket | product buttons (tabs: No barcode, Most sold, Search) | a compact keypad with a
+  is three columns: basket | product buttons (the shop's own tabs, then Most sold and Search) | a compact keypad with a
   **Misc item** button right beside it (typed prices are the norm in his shops), action buttons, then Cash and
   Card. He found a large keypad too big and a tiny one too small: keys are about 54px high. Everything else
   (Refund, Open drawer, Reports, Lock, Setup) is behind **Menu** in the top bar. The bright rules sit at the end
@@ -66,6 +66,17 @@ Build one phase at a time and end each with: what was built, what to test, decis
   no offers). `applyOffers(basket, offers)` is recomputed from scratch on every basket change in `Selling.tsx`
   and sets `line.offer`; never store it as state. Offer saving + manager discount = `sale_items.discount_amount`;
   the offer's name is kept only in the local sale record (`record.offers`) for the receipt.
+
+- **v0.13.0** (needs retail-aid migration `20260717000060_phase62.sql`; without it the till has no custom
+  buttons and no age checks, and still works). **Product buttons** (`shared/buttons.ts`, `lib/buttons.ts`,
+  `screens/ButtonsCard.tsx`): table `quick_buttons` (product, tab name, colour, position), Buyer-only to change,
+  cached in local meta `buttons`. The selling screen shows the shop's tabs first; "No barcode" only appears
+  while a shop has no buttons of its own. **Age checks**: `products.min_age` (the local products table gets the
+  column added on start-up). Categories are almost unused (3 of 38,494 products), so marking is per product:
+  a tick on the product form, or Setup's Age checks card, which searches a word and marks everything found.
+  `sell()` asks once per sale, before the item goes in the basket, by button only; a refusal is logged as audit
+  `age_refused` and the log entry is written before the message is shown. `loadProducts` retries without
+  `min_age` if the column does not exist yet.
 
 - **Hardware**: `shared/receipt.ts` builds a receipt as plain lines; `shared/escpos.ts` turns lines into text
   (preview, tests) or ESC/POS bytes (PC437, so `£` is 0x9C). `main/printer.ts` sends bytes: network printers by

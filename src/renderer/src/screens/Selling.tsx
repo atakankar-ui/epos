@@ -11,6 +11,7 @@ import { Tender } from './Tender'
 import { DISCOUNT_REASONS, NO_SALE_REASONS, OVERRIDE_REASONS, REFUND_REASONS, VOID_REASONS } from '../../../shared/audit'
 import type { ParkedSale } from '../../../shared/local'
 import { applyOffers, type Offer } from '../../../shared/offers'
+import { buttonsOn, tabsOf, type QuickButton } from '../../../shared/buttons'
 import type { Answer } from './Approval'
 import { ProductForm } from './ProductForm'
 import type { ProductInput } from '../lib/productEdit'
@@ -29,9 +30,10 @@ function tileColour(name: string): string {
 }
 const MAX_ENTRY = 14 // the longest barcode a scanner sends
 
-export function Selling({ index, offers, onPay, onLooseRefund, onSaveProduct, onReceipts, online, tillId, tools, blocked, onRefund, onReports, onLock, onSetup, menu, setMenu }: {
+export function Selling({ index, offers, buttons, onPay, onLooseRefund, onSaveProduct, onReceipts, online, tillId, tools, blocked, onRefund, onReports, onLock, onSetup, menu, setMenu }: {
   index: ProductIndex
   offers: Offer[] // the shop's multi-buy offers
+  buttons: QuickButton[] // the shop's own product buttons
   // Saves the sale on this PC and returns its receipt number.
   onPay: (basket: Basket, tender: TenderType | TenderType[], saleId?: string) => Promise<{ receiptNo: string; saleId: string }>
   // Refunds what is in the basket, in cash, with no receipt.
@@ -61,7 +63,10 @@ export function Selling({ index, offers, onPay, onLooseRefund, onSaveProduct, on
   const [needsPrice, setNeedsPrice] = useState<Product | null>(null) // scanned, but has no price
   const [query, setQuery] = useState('')
   const [paying, setPaying] = useState<'cash' | 'card' | null>(null) // the payment page is open, and how they are paying
-  const [tab, setTab] = useState<'nobarcode' | 'top' | 'search'>('nobarcode')
+  // Which tab of product buttons is showing: one of the shop's own ("tab:Bakery"), or a built-in one.
+  const [tab, setTab] = useState<string>('auto')
+  const [ageOk, setAgeOk] = useState(false) // the age check has been passed for this sale
+  const [ageAsk, setAgeAsk] = useState<{ product: Product; keyedPrice?: number } | null>(null)
   const [topIds, setTopIds] = useState<string[]>([])
   const [cardOn, setCardOn] = useState(true)
   const [discounting, setDiscounting] = useState<'line' | 'sale' | null>(null)
@@ -90,7 +95,13 @@ export function Selling({ index, offers, onPay, onLooseRefund, onSaveProduct, on
 
   const say = (kind: Message['kind'], text: string) => setMessage({ kind, text })
 
-  const sell = useCallback((product: Product, keyedPrice?: number) => {
+  const sell = useCallback((product: Product, keyedPrice?: number, ageChecked = false) => {
+    // Alcohol, tobacco and the like: ask once per sale, before the item goes in the basket.
+    if (product.minAge && !ageOk && !ageChecked) {
+      setAgeAsk({ product, keyedPrice })
+      setEntry('')
+      return
+    }
     if (product.pricePence === null && keyedPrice === undefined) {
       setNeedsPrice(product)
       setEntry('')
@@ -105,7 +116,25 @@ export function Selling({ index, offers, onPay, onLooseRefund, onSaveProduct, on
     setNeedsPrice(null)
     setEntry('')
     setMessage(null)
-  }, [])
+  }, [ageOk])
+
+  // A new sale starts with no age check done.
+  const empty = sale.basket.lines.length === 0
+  useEffect(() => { if (empty) setAgeOk(false) }, [empty])
+
+  function ageAnswer(old: boolean) {
+    const asked = ageAsk
+    setAgeAsk(null)
+    if (!asked) return
+    if (old) {
+      setAgeOk(true)
+      sell(asked.product, asked.keyedPrice, true)
+    } else {
+      // Log first, then say so: the message must never claim a log entry that was not written.
+      void logged({ action: 'age_refused', reason: 'No proof of age', details: { name: asked.product.name, min_age: asked.product.minAge, product_id: asked.product.id } })
+        .then((ok) => { if (ok) say('error', `Not sold: ${asked.product.name}. The refusal has been logged.`) })
+    }
+  }
 
   // Enter (from the scanner, the keyboard or the on-screen key).
   const enter = useCallback(() => {
@@ -138,7 +167,7 @@ export function Selling({ index, offers, onPay, onLooseRefund, onSaveProduct, on
   // A barcode scanner behaves like a keyboard: it types the digits, then Enter.
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (paying || blocked || menu || discounting || showParked || unknown || adding || fixing) return // another page has the keyboard; a scan must not add items now
+      if (paying || blocked || menu || discounting || showParked || unknown || adding || fixing || ageAsk) return // another page has the keyboard; a scan must not add items now
       const target = event.target as HTMLElement | null
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return // typing in the search box
       if (event.ctrlKey || event.altKey || event.metaKey) return
@@ -149,7 +178,7 @@ export function Selling({ index, offers, onPay, onLooseRefund, onSaveProduct, on
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [adding, blocked, discounting, enter, fixing, menu, paying, press, showParked, unknown])
+  }, [adding, ageAsk, blocked, discounting, enter, fixing, menu, paying, press, showParked, unknown])
 
   // Keep the newest or selected line in view.
   useEffect(() => {
@@ -335,7 +364,14 @@ export function Selling({ index, offers, onPay, onLooseRefund, onSaveProduct, on
     ? entry ? formatPence(Number(entry)) : 'Price?'
     : entry
 
-  const tiles = tab === 'search' ? results : tab === 'top' ? topSold : noBarcode
+  // The shop's own tabs come first. Until it has made some, "No barcode" stands in for them.
+  const ownTabs = useMemo(() => tabsOf(buttons), [buttons])
+  const productsById = useMemo(() => new Map(index.all.map((p) => [p.id, p])), [index])
+  const shown = tab.startsWith('tab:') && !ownTabs.includes(tab.slice(4)) ? 'auto' : tab
+  const current = shown === 'auto' ? (ownTabs.length ? `tab:${ownTabs[0]}` : 'nobarcode') : shown
+  const tiles: Array<{ product: Product; colour: string }> = current.startsWith('tab:')
+    ? buttonsOn(buttons, current.slice(4), productsById).map(({ button, product }) => ({ product, colour: button.colour }))
+    : (current === 'search' ? results : current === 'top' ? topSold : noBarcode).map((product) => ({ product, colour: tileColour(product.name) }))
   const status = message?.text ?? (basket.lines.length === 0 ? 'Ready for the next customer' : `Sale in progress · ${basket.lines.length} ${basket.lines.length === 1 ? 'line' : 'lines'}`)
 
   return (
@@ -395,20 +431,21 @@ export function Selling({ index, offers, onPay, onLooseRefund, onSaveProduct, on
 
       <section className="picker" aria-label="Products">
         <div className="tabs">
-          <button className={tab === 'nobarcode' ? 'tab on' : 'tab'} onClick={() => setTab('nobarcode')}>No barcode</button>
-          <button className={tab === 'top' ? 'tab on' : 'tab'} onClick={() => setTab('top')}>Most sold</button>
-          <button className={tab === 'search' ? 'tab on' : 'tab'} onClick={() => { setTab('search'); setQuery('') }}>Search</button>
+          {ownTabs.map((name) => <button key={name} className={current === `tab:${name}` ? 'tab on' : 'tab'} onClick={() => setTab(`tab:${name}`)}>{name}</button>)}
+          {ownTabs.length === 0 && <button className={current === 'nobarcode' ? 'tab on' : 'tab'} onClick={() => setTab('nobarcode')}>No barcode</button>}
+          <button className={current === 'top' ? 'tab on' : 'tab'} onClick={() => setTab('top')}>Most sold</button>
+          <button className={current === 'search' ? 'tab on' : 'tab'} onClick={() => { setTab('search'); setQuery('') }}>Search</button>
         </div>
-        {tab === 'search' && (
+        {current === 'search' && (
           <input
             className="search-box" autoFocus placeholder="Type part of the name" value={query}
             onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => e.key === 'Escape' && setTab('nobarcode')}
+            onKeyDown={(e) => e.key === 'Escape' && setTab('auto')}
           />
         )}
         <div className="tiles">
-          {tiles.map((product) => (
-            <button key={product.id} className="tile" style={{ background: tileColour(product.name) }} onClick={() => sell(product)}>
+          {tiles.map(({ product, colour }) => (
+            <button key={product.id} className="tile" style={{ background: colour }} onClick={() => sell(product)}>
               <span>{product.name}</span>
               <em>{product.pricePence === null ? 'Ask price' : formatPence(product.pricePence)}</em>
             </button>
@@ -416,8 +453,9 @@ export function Selling({ index, offers, onPay, onLooseRefund, onSaveProduct, on
         </div>
         {tiles.length === 0 && (
           <p className="muted none">
-            {tab === 'search' ? (query.trim() ? `Nothing found for "${query.trim()}".` : `${index.all.length.toLocaleString('en-GB')} products to search.`)
-              : tab === 'top' ? 'The products this till sells most will appear here.'
+            {current === 'search' ? (query.trim() ? `Nothing found for "${query.trim()}".` : `${index.all.length.toLocaleString('en-GB')} products to search.`)
+              : current === 'top' ? 'The products this till sells most will appear here.'
+                : current.startsWith('tab:') ? 'No buttons on this tab.'
                 : 'Products that have a price but no barcode (bread, papers, bags) appear here. Add them in Retail Aid.'}
           </p>
         )}
@@ -465,6 +503,20 @@ export function Selling({ index, offers, onPay, onLooseRefund, onSaveProduct, on
           complete={(tender, saleId) => onPay(basket, tender, saleId)}
           onBack={() => setPaying(null)} onFinished={saleFinished}
         />
+      )}
+
+      {ageAsk && (
+        <div className="overlay" role="dialog" aria-label="Age check">
+          <div className="tender done">
+            <p className="muted big">Age check</p>
+            <p className="change age" data-testid="age">{ageAsk.product.minAge}+</p>
+            <p className="big">{ageAsk.product.name}</p>
+            <p className="muted">If the customer looks under 25, ask for photo ID before selling.</p>
+            {/* Buttons only: a scan or the Enter key must never pass an age check. */}
+            <button className="primary next" onClick={() => ageAnswer(true)}>Old enough: sell it</button>
+            <button className="danger next" onClick={() => ageAnswer(false)}>No proof of age: do not sell</button>
+          </div>
+        </div>
       )}
 
       {unknown && (

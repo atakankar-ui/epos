@@ -12,12 +12,13 @@ order the first shop asks for it.
 
 ## 2. At the counter
 
-- [ ] Quick-tap buttons the shop chooses and arranges itself (name, colour, tab, order). v0.10.0 has a first
-      version with no setup: a "No barcode" tab (products with a price and no barcode) and a "Most sold" tab.
+- [x] Product buttons the shop chooses and arranges itself: product, tab, colour, order (v0.13.0; needs
+      phase 62 applied)
 - [x] Discounts: percentage or amount off a line or the whole sale (v0.11.0)
 - [x] Multi-buy offers: X for £Y on one product or mix-and-match (v0.12.0; needs phase 61 applied)
 - [x] Park a sale and bring it back (v0.11.0)
-- [ ] Age check prompt for alcohol and tobacco (needs a database change)
+- [x] Age check prompt for alcohol and tobacco, marked per product or many at once by searching a word
+      (v0.13.0; needs phase 62 applied)
 - [x] Split payment (part cash, part card) (v0.11.0)
 - [x] Refunds without a receipt (v0.11.0)
 - [ ] Cashback, "paid out" from the drawer, and cash lifts to the safe
