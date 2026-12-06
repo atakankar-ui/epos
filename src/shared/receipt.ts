@@ -86,6 +86,10 @@ export function buildReceipt(input: {
       lines.push({ kind: 'pair', left: card, right: formatPence(pence(payment.amount)) })
     }
   }
+  if (record.cashbackPence) {
+    lines.push({ kind: 'pair', left: 'Cashback', right: formatPence(record.cashbackPence) })
+    lines.push({ kind: 'pair', left: 'Taken on card', right: formatPence(pence(record.sale.total) + record.cashbackPence), bold: true })
+  }
   lines.push({ kind: 'blank' })
 
   text('VAT included in the total:')

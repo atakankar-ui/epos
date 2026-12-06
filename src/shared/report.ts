@@ -7,6 +7,7 @@ import type { ShopDetails } from './receipt'
 import type { SaleRecord } from './sale'
 import type { RefundRecord } from './refund'
 import type { AuditRow } from './audit'
+import { sumCashMoves, type CashMoves } from './cash'
 
 // One trading day on one till.
 export type DayInfo = {
@@ -44,11 +45,16 @@ export type Report = {
     floatPence: number
     cashSalesPence: number
     cashRefundsPence: number
+    // Cash that left the drawer some other way (present from v0.14.0; all already taken off expectedPence).
+    paidOutPence?: number
+    liftsPence?: number
+    cashbackPence?: number
     expectedPence: number
     countedPence: number | null
     differencePence: number | null // counted less expected: minus means short
   }
-  // Card takings on the till (sales less refunds) against the card machine's own end-of-day total, when typed in.
+  cashMoves?: CashMoves // how many of each, and how much
+  // Card takings on the till (sales less refunds, plus cashback) against the card machine's own end-of-day total, when typed in.
   cardCheck?: { tillPence: number; machinePence: number; differencePence: number } | null
 }
 
@@ -108,7 +114,9 @@ export function buildReport(input: {
   const sum = (rows: AuditRow[]) => rows.reduce((s, a) => s + p(a.amount), 0)
   const vat = [...byRate.values()].sort((a, b) => b.rate - a.rate)
   const vatTotal = vat.reduce((s, r) => s + r.vatPence, 0)
-  const expected = day.floatPence + cash - refundCash
+  const moves = sumCashMoves(input.audits, input.sales)
+  const expected = day.floatPence + cash - refundCash - moves.paidOut.pence - moves.lifts.pence - moves.cashback.pence
+  const cardTook = card - refundCard + moves.cashback.pence // cashback is charged to the card
   const counted = input.countedPence ?? null
 
   return {
@@ -128,11 +136,13 @@ export function buildReport(input: {
     discounts: { count: discountCount, pence: discountPence },
     noSales: of('no_sale').length,
     drawer: {
-      floatPence: day.floatPence, cashSalesPence: cash, cashRefundsPence: refundCash, expectedPence: expected,
+      floatPence: day.floatPence, cashSalesPence: cash, cashRefundsPence: refundCash,
+      paidOutPence: moves.paidOut.pence, liftsPence: moves.lifts.pence, cashbackPence: moves.cashback.pence, expectedPence: expected,
       countedPence: counted, differencePence: counted === null ? null : counted - expected,
     },
+    cashMoves: moves,
     cardCheck: input.cardMachinePence === null || input.cardMachinePence === undefined ? null
-      : { tillPence: card - refundCard, machinePence: input.cardMachinePence, differencePence: input.cardMachinePence - (card - refundCard) },
+      : { tillPence: cardTook, machinePence: input.cardMachinePence, differencePence: input.cardMachinePence - cardTook },
   }
 }
 
@@ -179,6 +189,10 @@ export function reportLines(report: Report, shop: ShopDetails, timeZone?: string
   pair('  Float at start', formatPence(report.drawer.floatPence))
   pair('  Cash sales', formatPence(report.drawer.cashSalesPence))
   pair('  Cash refunds', `-${formatPence(report.drawer.cashRefundsPence)}`)
+  const moves = report.cashMoves
+  if (moves?.paidOut.count) pair(`  Paid out (${moves.paidOut.count})`, `-${formatPence(moves.paidOut.pence)}`)
+  if (moves?.lifts.count) pair(`  Lifted to the safe (${moves.lifts.count})`, `-${formatPence(moves.lifts.pence)}`)
+  if (moves?.cashback.count) pair(`  Cashback given (${moves.cashback.count})`, `-${formatPence(moves.cashback.pence)}`)
   pair('Should be in the drawer', formatPence(report.drawer.expectedPence), true)
   if (report.drawer.countedPence !== null && report.drawer.differencePence !== null) {
     pair('Counted', formatPence(report.drawer.countedPence))
@@ -190,6 +204,7 @@ export function reportLines(report: Report, shop: ShopDetails, timeZone?: string
     text('Card machine check', { bold: true })
     pair('  Card sales', formatPence(report.payments.cardPence))
     pair('  Card refunds', `-${formatPence(report.refunds.cardPence)}`)
+    if (moves?.cashback.count) pair('  Cashback on cards', formatPence(moves.cashback.pence))
     pair('Till says card took', formatPence(report.cardCheck.tillPence), true)
     pair('Card machine says', formatPence(report.cardCheck.machinePence))
     const c = report.cardCheck.differencePence

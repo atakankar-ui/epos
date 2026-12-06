@@ -10,16 +10,18 @@ const RATES: Array<{ rate: ProductInput['vatRate']; label: string }> = [
   { rate: 0, label: '0% (most food)' },
 ]
 
-export function ProductForm({ title, barcode, product, online, onSave, onCancel }: {
+export function ProductForm({ title, barcode, product, online, onSave, onCancel, note, startPence }: {
   title: string
   barcode: string | null
   product?: Product // set when correcting an existing product
   online: boolean
   onSave: (input: ProductInput) => Promise<void>
   onCancel: () => void
+  note?: string // extra words under the barcode
+  startPence?: number // a price to start the form with
 }) {
   const [name, setName] = useState(product?.name ?? '')
-  const [price, setPrice] = useState(product?.pricePence ? (product.pricePence / 100).toFixed(2) : '')
+  const [price, setPrice] = useState(product?.pricePence ? (product.pricePence / 100).toFixed(2) : startPence ? (startPence / 100).toFixed(2) : '')
   const [vatRate, setVatRate] = useState<ProductInput['vatRate'] | null>(product?.vatRate === 0.2 || product?.vatRate === 0.05 || product?.vatRate === 0 ? product.vatRate : null)
   const [ageCheck, setAgeCheck] = useState(!!product?.minAge)
   const [error, setError] = useState<string | null>(null)
@@ -54,6 +56,7 @@ export function ProductForm({ title, barcode, product, online, onSave, onCancel 
       <div className="tender approval">
         <h2>{title}</h2>
         {barcode && <p className="muted">Barcode {barcode}</p>}
+        {note && <p className="muted">{note}</p>}
         <label>Name<input data-testid="product-name" autoFocus value={name} maxLength={80} onChange={(e) => setName(e.target.value)} /></label>
         <label>Price in pounds, VAT included
           <input data-testid="product-price" inputMode="decimal" placeholder="1.49" value={price} onChange={(e) => setPrice(e.target.value)} />

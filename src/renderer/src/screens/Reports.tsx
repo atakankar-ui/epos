@@ -5,6 +5,7 @@ import { toText } from '../../../shared/escpos'
 import { buildReport, reportLines, type DayInfo, type Report } from '../../../shared/report'
 import type { Binding } from '../../../shared/local'
 import type { TillTools } from './Till'
+import type { UpdateState } from '../../../shared/updates'
 
 const KEYS = ['7', '8', '9', '4', '5', '6', '1', '2', '3', '0', '00', 'C']
 const clean = (err: unknown) => (err as Error).message.replace(/^Error invoking remote method '[^']+': Error: /, '')
@@ -33,7 +34,7 @@ function MoneyPad({ value, onChange, onEnter }: { value: string; onChange: (v: s
 }
 
 // Shown when no trading day is open: the cashier says how much cash is in the drawer, and the day begins.
-export function StartDay({ tools, onStarted, onReports }: { tools: TillTools; onStarted: (day: DayInfo) => void; onReports: () => void }) {
+export function StartDay({ tools, onStarted, onReports, update }: { tools: TillTools; onStarted: (day: DayInfo) => void; onReports: () => void; update?: UpdateState | null }) {
   const [typed, setTyped] = useState('')
   const [error, setError] = useState<string | null>(null)
 
@@ -46,6 +47,12 @@ export function StartDay({ tools, onStarted, onReports }: { tools: TillTools; on
   return (
     <main className="centre">
       <div className="card gate">
+        {update?.state === 'ready' && (
+          <div className="update-ready" data-testid="update-ready">
+            <p><strong>A new version of the till is ready (v{update.version}).</strong> It takes about a minute. The till closes and opens again by itself.</p>
+            <button className="primary" onClick={() => void window.till.updates.install()}>Update now</button>
+          </div>
+        )}
         <h1>Start the day</h1>
         <p className="muted">How much cash is in the drawer to start with (the float)? Type it in pence: 5000 is £50.00. Leave it at £0.00 if the drawer is empty.</p>
         <MoneyPad value={typed} onChange={setTyped} onEnter={() => void start()} />
@@ -171,7 +178,7 @@ export function Reports({ binding, day, tools, onClosed, onClose }: {
           ) : (
             <>
               <h2>Z report: the card machine's total</h2>
-              <p className="muted">Run the end-of-day report on the card machine and type its total for today in pence (sales less refunds). The report will show whether the till and the card machine agree.</p>
+              <p className="muted">Run the end-of-day report on the card machine and type its total for today in pence (sales less refunds; cashback is already part of the card machine's total). The report will show whether the till and the card machine agree.</p>
               <MoneyPad value={counted} onChange={setCounted} onEnter={() => undefined} />
               {error && <p className="error" role="alert">{error}</p>}
               <button className="primary take" onClick={() => void zReport(cashCount, keyedPence(counted))} disabled={busy || !counted}>Close the day</button>

@@ -1,4 +1,5 @@
 import { poundsToPence } from './money'
+import { isScaleItem } from './scale'
 
 // A product as the till needs it. Comes from Retail Aid's products table.
 export type Product = {
@@ -36,7 +37,7 @@ export function toProduct(row: ProductRow): Product {
 
 // Scanners and labels disagree about zeros at the front (a 12-digit UPC is the
 // same item as its 13-digit form with a 0 in front), so compare without them.
-function barcodeKey(code: string): string {
+export function barcodeKey(code: string): string {
   const trimmed = code.trim()
   const stripped = trimmed.replace(/^0+/, '')
   return stripped === '' ? trimmed : stripped
@@ -45,17 +46,21 @@ function barcodeKey(code: string): string {
 export type ProductIndex = {
   all: Product[]
   byBarcode: Map<string, Product>
+  byScaleItem: Map<string, Product> // products sold by scale label, by the 7 digits their labels start with
   searchText: string[] // lower-case name + barcode, same order as `all`
 }
 
 export function buildIndex(products: Product[]): ProductIndex {
   const byBarcode = new Map<string, Product>()
+  const byScaleItem = new Map<string, Product>()
   for (const product of products) {
     if (product.barcode) byBarcode.set(barcodeKey(product.barcode), product)
+    if (isScaleItem(product.barcode)) byScaleItem.set(product.barcode!.trim(), product)
   }
   return {
     all: products,
     byBarcode,
+    byScaleItem,
     searchText: products.map((p) => `${p.name} ${p.barcode ?? ''}`.toLowerCase()),
   }
 }

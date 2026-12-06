@@ -2,6 +2,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { LocalApi } from '../shared/local'
 import type { HardwareApi } from '../shared/hardware'
+import type { UpdatesApi } from '../shared/updates'
 
 const local: LocalApi = {
   getState: () => ipcRenderer.invoke('local:getState'),
@@ -31,6 +32,10 @@ const local: LocalApi = {
   setButtons: (buttons) => ipcRenderer.invoke('local:setButtons', buttons),
   getOffers: () => ipcRenderer.invoke('local:getOffers'),
   setOffers: (offers) => ipcRenderer.invoke('local:setOffers', offers),
+  getPacks: () => ipcRenderer.invoke('local:getPacks'),
+  setPacks: (packs) => ipcRenderer.invoke('local:setPacks', packs),
+  getScale: () => ipcRenderer.invoke('local:getScale'),
+  setScale: (format) => ipcRenderer.invoke('local:setScale', format),
   getParked: () => ipcRenderer.invoke('local:getParked'),
   setParked: (parked) => ipcRenderer.invoke('local:setParked', parked),
   upsertProduct: (product) => ipcRenderer.invoke('local:upsertProduct', product),
@@ -55,10 +60,17 @@ const hardware: HardwareApi = {
   getShopDetails: () => ipcRenderer.invoke('hardware:getShopDetails'),
 }
 
+const updates: UpdatesApi = {
+  status: () => ipcRenderer.invoke('updates:status'),
+  check: () => ipcRenderer.invoke('updates:check'),
+  install: () => ipcRenderer.invoke('updates:install'),
+}
+
 const till = {
   appInfo: (): Promise<{ version: string; platform: string }> => ipcRenderer.invoke('app:info'),
   local,
   hardware,
+  updates,
 }
 
 contextBridge.exposeInMainWorld('till', till)

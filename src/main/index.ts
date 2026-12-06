@@ -12,6 +12,8 @@ import type { AuditRow } from '../shared/audit'
 import type { Staff } from '../shared/staff'
 import type { Offer } from '../shared/offers'
 import type { QuickButton } from '../shared/buttons'
+import type { Pack } from '../shared/packs'
+import { registerUpdates } from './updater'
 
 function createWindow(): void {
   const win = new BrowserWindow({
@@ -100,6 +102,10 @@ function registerLocalStorage(): void {
   ipcMain.handle('local:setButtons', (_e, buttons: QuickButton[]) => db.setButtons(Array.isArray(buttons) ? buttons : []))
   ipcMain.handle('local:getOffers', () => db.getOffers())
   ipcMain.handle('local:setOffers', (_e, offers: Offer[]) => db.setOffers(Array.isArray(offers) ? offers : []))
+  ipcMain.handle('local:getPacks', () => db.getPacks())
+  ipcMain.handle('local:setPacks', (_e, packs: Pack[]) => db.setPacks(Array.isArray(packs) ? packs : []))
+  ipcMain.handle('local:getScale', () => { const v = db.getMeta('scale'); return v === 'price4' || v === 'price5' ? v : 'off' })
+  ipcMain.handle('local:setScale', (_e, format: string) => db.setMeta('scale', format === 'price4' || format === 'price5' ? format : 'off'))
   ipcMain.handle('local:getParked', () => db.getParked())
   ipcMain.handle('local:setParked', (_e, parked: ParkedSale[]) => db.setParked(Array.isArray(parked) ? parked.slice(0, 20) : []))
   ipcMain.handle('local:markOtherSynced', (_e, id: string) => db.markOtherSynced(id))
@@ -109,6 +115,7 @@ function registerLocalStorage(): void {
 
 void app.whenReady().then(() => {
   registerLocalStorage()
+  registerUpdates()
   createWindow()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

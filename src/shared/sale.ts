@@ -58,9 +58,12 @@ export type SaleDraft = {
   payments: PaymentRow[]
   // Kept on the till only, for the receipt: which lines had a multi-buy offer. Never sent to the database.
   offers?: Record<string, { name: string; pence: number }>
+  // Kept on the till only: cash handed to the customer on top of a card sale. The card machine took the
+  // sale total plus this. It reaches the database as an audit entry and in the day's report.
+  cashbackPence?: number
 }
 
-export type SaleRecord = { sale: SaleRow; items: SaleItemRow[]; payments: PaymentRow[]; offers?: Record<string, { name: string; pence: number }> }
+export type SaleRecord = { sale: SaleRow; items: SaleItemRow[]; payments: PaymentRow[]; offers?: Record<string, { name: string; pence: number }>; cashbackPence?: number }
 
 export type Tender =
   // amountPence is only needed when a sale is paid in parts (part cash, part card): how much of the
@@ -79,6 +82,7 @@ export function buildSale(input: {
   tender: Tender | Tender[] // several = a split payment
   newId: () => string
   saleId?: string // set when the id had to exist before the sale did (a card payment refers to it)
+  cashbackPence?: number // cash handed over on top of a sale paid wholly by card
 }): SaleDraft {
   const { basket, orgId, tillId, newId } = input
   const sums = totals(basket)
@@ -93,6 +97,9 @@ export function buildSale(input: {
   if (amounts.some((a) => !Number.isInteger(a) || a < 0) || amounts.reduce((s, a) => s + a, 0) !== sums.totalPence) {
     throw new Error('The payments do not add up to the total.')
   }
+  const cashback = input.cashbackPence ?? 0
+  if (!Number.isInteger(cashback) || cashback < 0) throw new Error('The cashback amount is not a whole number of pence.')
+  if (cashback > 0 && parts.some((part) => part.method !== 'card')) throw new Error('Cashback is only for a sale paid wholly by card.')
   const payments: PaymentRow[] = parts.map((part, i) => {
     const amount = amounts[i]
     if (part.method === 'cash' && part.tenderedPence < amount) throw new Error('The cash handed over is less than the total.')
@@ -135,6 +142,7 @@ export function buildSale(input: {
 
   return {
     ...(Object.keys(offers).length ? { offers } : {}),
+    ...(cashback > 0 ? { cashbackPence: cashback } : {}),
     sale: {
       id: saleId,
       org_id: orgId,
@@ -162,5 +170,6 @@ export function withReceipt(draft: SaleDraft, prefix: string, seq: number): Sale
     items: draft.items,
     payments: draft.payments,
     ...(draft.offers ? { offers: draft.offers } : {}),
+    ...(draft.cashbackPence ? { cashbackPence: draft.cashbackPence } : {}),
   }
 }

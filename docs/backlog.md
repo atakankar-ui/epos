@@ -21,7 +21,7 @@ order the first shop asks for it.
       (v0.13.0; needs phase 62 applied)
 - [x] Split payment (part cash, part card) (v0.11.0)
 - [x] Refunds without a receipt (v0.11.0)
-- [ ] Cashback, "paid out" from the drawer, and cash lifts to the safe
+- [x] Cashback, "paid out" from the drawer, and cash lifts to the safe (v0.14.0)
 - [ ] Customer-facing display (second screen showing the total)
 - [x] Gift receipt (no prices) (v0.12.0)
 - [ ] Email receipt
@@ -31,8 +31,8 @@ order the first shop asks for it.
 ## 3. Products at the till
 
 - [x] Add or fix a product on the spot when a barcode is not found (name, price, VAT) (v0.12.0)
-- [ ] Weighed and price-embedded barcodes (deli and produce labels)
-- [ ] Case and multi-pack barcodes that sell as several units
+- [x] Price-embedded barcodes from the shop's scale or deli counter (v0.14.0; the price is read, weights are not)
+- [x] Case and multi-pack barcodes that sell as several units (v0.14.0; needs phase 63 applied)
 
 ## 4. Control and safety
 
@@ -43,7 +43,7 @@ order the first shop asks for it.
 
 ## 5. Back office (in Retail Aid)
 
-- [ ] Till reports page (view Z reports)
+- [x] Till reports page (view Z reports)
 - [ ] Sales reports: by day, hour, product, category, staff member
 - [ ] Margin on what actually sold, using Retail Aid's costs
 - [ ] Stock control, switched on per shop, using the movements the till already records
@@ -51,7 +51,8 @@ order the first shop asks for it.
 
 ## 6. Running it across shops
 
-- [ ] Automatic updates and a signed installer
+- [x] Automatic updates (v0.14.0; not yet proven on a real till)
+- [ ] A signed installer (removes the "Windows protected your PC" warning; costs money each year)
 - [ ] Backup and move of a till to a new PC
 - [ ] Combined Z report for shops with several tills
 - [ ] Link to a card machine, per provider, when a shop asks (today: separate card machine, any provider)

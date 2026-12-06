@@ -11,6 +11,8 @@ import { PrinterCard, ReceiptDetailsCard } from './Hardware'
 import { StaffCard } from './StaffCard'
 import { OffersCard } from './OffersCard'
 import { AgeCard, ButtonsCard } from './ButtonsCard'
+import { PacksCard, ScaleCard, UpdateCard } from './MoreCards'
+import type { Pack } from '../../../shared/packs'
 import type { QuickButton } from '../../../shared/buttons'
 import type { Offer } from '../../../shared/offers'
 import type { ProductIndex } from '../../../shared/products'
@@ -32,6 +34,7 @@ export function Setup(props: {
   staff: Staff[]
   offers: Offer[]
   buttons: QuickButton[]
+  packs: Pack[]
   index: ProductIndex | null
   onBack: () => void
   onSync: () => Promise<void>
@@ -143,6 +146,8 @@ export function Setup(props: {
       <ButtonsCard binding={binding} buttons={props.buttons} index={props.index} online={status.link === 'online'} onChanged={() => props.onSync()} />
       <AgeCard binding={binding} index={props.index} online={status.link === 'online'} onChanged={() => props.onSync()} />
       <OffersCard binding={binding} offers={props.offers} index={props.index} online={status.link === 'online'} onChanged={() => props.onSync()} />
+      <PacksCard binding={binding} packs={props.packs} index={props.index} online={status.link === 'online'} onChanged={() => props.onSync()} />
+      <ScaleCard index={props.index} />
       <PrinterCard />
       <ReceiptDetailsCard binding={binding} />
 
@@ -162,6 +167,8 @@ export function Setup(props: {
           </ul>
         </section>
       )}
+
+      <UpdateCard waiting={status.waiting} />
 
       <section className="card wide">
         <h2>Disconnect this till</h2>

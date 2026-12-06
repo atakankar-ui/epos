@@ -1,6 +1,6 @@
 {
   "name": "epos-till",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "description": "Till (EPOS) for independent UK shops. Shares its database with Retail Aid.",
   "private": true,
   "main": "./out/main/index.js",
@@ -21,6 +21,7 @@
     "@vitejs/plugin-react": "^6.3.0",
     "electron": "^45.4.1",
     "electron-builder": "^26.18.0",
+    "electron-updater": "^6.8.11",
     "electron-vite": "^6.0.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -60,6 +61,13 @@
       "shortcutName": "Till",
       "artifactName": "Till-Setup-${version}.exe",
       "deleteAppDataOnUninstall": false
-    }
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "atakankar-ui",
+        "repo": "epos"
+      }
+    ]
   }
 }

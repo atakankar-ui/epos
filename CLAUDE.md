@@ -78,6 +78,26 @@ Build one phase at a time and end each with: what was built, what to test, decis
   `age_refused` and the log entry is written before the message is shown. `loadProducts` retries without
   `min_age` if the column does not exist yet.
 
+- **v0.14.0**. **Automatic updates** (`main/updater.ts`, `shared/updates.ts`, `window.till.updates`):
+  electron-updater (a devDependency, bundled into `out/main`) reads `latest.yml` from the newest GitHub Release,
+  downloads in the background and installs when the till closes, or at once from Setup's Updates card or the
+  banner on the Start the day page. The release must carry `Till-Setup-x.exe`, its `.blockmap` and `latest.yml`
+  (the workflow uploads all three); the repo must stay public for this to work without a token. It only runs
+  in an installed Windows copy; `TILL_FAKE_UPDATE=<version>` shows the screens in tests. **It has never run on
+  a real till**: v0.13.0 has no updater, so 0.14.0 is installed by hand and the first real test is 0.14.0 to
+  the version after. **Cash in and out** (`shared/cash.ts`, no database change): Menu has Paid out and Cash
+  lift (type the amount on the keypad first; manager, reason, audit `paid_out` / `cash_lift`, drawer opens, a
+  slip prints) and **Cashback** (audit `cashback`): the card machine takes sale + cashback, the payment row is
+  still exactly the sale total, and the amount is kept only in the local sale record (`record.cashbackPence`,
+  like `record.offers`) plus the audit entry. The report takes all three off the drawer (`report.cashMoves`,
+  `drawer.paidOutPence` etc.) and adds cashback to the card check. **Pack barcodes** (`shared/packs.ts`,
+  `lib/packs.ts`): table `pack_barcodes` (retail-aid migration `20260717000061_phase63.sql`; until it is applied
+  the till has none): a case barcode sells as N singles at the single price; a multi-buy offer gives a pack
+  price. Added from the unknown-barcode box or Setup. **Scale labels** (`shared/scale.ts`): price-embedded
+  EAN-13s starting 2 or 02, layout chosen per PC in Setup (local meta `scale`: off / price in 4 digits / in 5).
+  The product's barcode is the label's first 7 digits (`index.byScaleItem`); the till reads the price only, not
+  weights. Look-up order on a scan: product, then pack, then scale label.
+
 - **Hardware**: `shared/receipt.ts` builds a receipt as plain lines; `shared/escpos.ts` turns lines into text
   (preview, tests) or ESC/POS bytes (PC437, so `£` is 0x9C). `main/printer.ts` sends bytes: network printers by
   TCP 9100; Windows-installed (USB) printers RAW through winspool via a PowerShell script (no native module);
@@ -111,7 +131,7 @@ Build one phase at a time and end each with: what was built, what to test, decis
   `Till-Setup-<version>.exe` to a GitHub Release named `v<package.json version>`. Bump the version first. Everything the
   app needs is bundled into `out/`, so there are no runtime `dependencies`. Installed, the data folder is
   `%APPDATA%/Till` (from `productName`: do not rename it, or tills lose their binding and unsent sales).
-  No auto-update yet. The trial checklist is `docs/trial-checklist.md`.
+  The trial checklist is `docs/trial-checklist.md`.
 
 ## Rules that must hold
 

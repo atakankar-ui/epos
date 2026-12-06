@@ -111,6 +111,25 @@ Do the whole list there once, then connect the till to the real shop.
 - [ ] Scan one of them: the till asks for an age check. **Old enough** adds it; a second one in the same sale
       is not asked about. **No proof of age** sells nothing and logs the refusal.
 
+## 7e. Packs, scale labels, cash in and out (v0.14.0)
+
+- [ ] Scan the barcode on a multi-pack or case: choose **It is a pack of a product I already sell**, pick the
+      single product, type how many. The basket shows that many singles. Scan it again: it just works.
+- [ ] If the shop has a scale or deli counter: **Menu → Setup → Scale and deli labels**, choose a setting, scan
+      a label into the check box. Does the price the till reads match the label? If not, try the other setting.
+      Then scan the label on the selling screen, add the product once, and scan a second label of the same item.
+- [ ] Type 1500, **Menu → Paid out**: manager PIN, reason, drawer opens, a slip prints. Put the slip in the drawer.
+- [ ] Type 2000, **Menu → Cash lift**: the same, for cash going to the safe.
+- [ ] Scan an item, type 1000, **Menu → Cashback**: the Card button shows the sale plus £10. Take it on the card
+      machine, press **Yes, approved**, hand over £10 from the drawer. The receipt shows the cashback.
+- [ ] X report: Paid out, Lifted to the safe and Cashback given are all taken off "Should be in the drawer".
+
+## 7f. Updates (from v0.14.0 onwards)
+
+- [ ] **Menu → Setup → Updates** says the till is up to date, or that a version is ready.
+- [ ] When a newer version exists: it downloads by itself, the Start the day page offers **Update now**, the
+      till closes, updates and opens again, and nothing waiting to send is lost.
+
 ## 8. No internet
 
 - [ ] Unplug the network cable or switch Wi-Fi off. Within about 15 seconds the top bar turns amber:
@@ -147,5 +166,5 @@ Do the whole list there once, then connect the till to the real shop.
 ## Not in this version
 
 - A link between the till and the card machine: the cashier types the amount into the card machine by hand.
-- Weighed items, loyalty, customer accounts, stock levels.
-- Viewing Z reports inside the Retail Aid app.
+- Working out a price from a weight (scale labels that already carry a price do work), loyalty, customer
+  accounts, stock levels.

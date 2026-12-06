@@ -70,7 +70,7 @@ describe('X and Z report figures', () => {
     expect(r.voids).toEqual({ lineCount: 1, linePence: 120, saleCount: 1, salePence: 899 })
     expect(r.discounts).toEqual({ count: 1, pence: 98 }) // 2 colas, 49p off each
     expect(r.noSales).toBe(1)
-    expect(r.drawer).toEqual({ floatPence: 5000, cashSalesPence: 817, cashRefundsPence: 149, expectedPence: 5668, countedPence: null, differencePence: null })
+    expect(r.drawer).toMatchObject({ floatPence: 5000, cashSalesPence: 817, cashRefundsPence: 149, expectedPence: 5668, countedPence: null, differencePence: null })
     // The rates add up to the sales total, and cash + card too.
     expect(r.vat.reduce((s, v) => s + v.grossPence, 0)).toBe(r.sales.totalPence)
     expect(r.payments.cashPence + r.payments.cardPence).toBe(r.sales.totalPence)

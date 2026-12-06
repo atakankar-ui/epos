@@ -47,6 +47,7 @@ const server = {
   productWrites: [],
   offers: [], // multi-buy offers, each with its offer_products
   buttons: [], // the shop's product buttons
+  packs: [], // pack barcodes
 }
 
 function handle(route) {
@@ -91,6 +92,11 @@ function handle(route) {
     if (req.method() === 'PATCH') { Object.assign(server.buttons.find((b) => b.id === id), req.postDataJSON()); return json(route, [{ id }]) }
     return json(route, [...server.buttons].sort((a, b) => a.position - b.position))
   }
+  if (p === '/rest/v1/pack_barcodes') {
+    if (req.method() === 'POST') { const row = { id: `pack-${server.packs.length + 1}`, ...req.postDataJSON() }; server.packs.push(row); return json(route, [row], 201) }
+    if (req.method() === 'DELETE') { const id = url.searchParams.get('id').replace('eq.', ''); server.packs = server.packs.filter((k) => k.id !== id); return json(route, [{ id }]) }
+    return json(route, server.packs)
+  }
   if (p === '/rest/v1/offers') {
     if (req.method() === 'POST') { const row = { id: `offer-${server.offers.length + 1}`, offer_products: [], ...req.postDataJSON() }; server.offers.push(row); return json(route, [{ id: row.id }], 201) }
     if (req.method() === 'DELETE') { const id = url.searchParams.get('id').replace('eq.', ''); server.offers = server.offers.filter((o) => o.id !== id); return json(route, [{ id }]) }
@@ -130,7 +136,7 @@ function handle(route) {
 let app, win
 const errors = []
 async function launch() {
-  app = await electron.launch({ executablePath: path.join(dir, 'node_modules/electron/dist/electron'), args: ['--no-sandbox', `--user-data-dir=${profile}`, ...(process.env.TILL_SHOT_SCALE ? [`--force-device-scale-factor=${process.env.TILL_SHOT_SCALE}`] : []), dir], cwd: dir, env: { ...process.env, TILL_PRINT_TO_FILE: printJobs } })
+  app = await electron.launch({ executablePath: path.join(dir, 'node_modules/electron/dist/electron'), args: ['--no-sandbox', `--user-data-dir=${profile}`, ...(process.env.TILL_SHOT_SCALE ? [`--force-device-scale-factor=${process.env.TILL_SHOT_SCALE}`] : []), dir], cwd: dir, env: { ...process.env, TILL_PRINT_TO_FILE: printJobs, TILL_FAKE_UPDATE: '0.15.0' } })
   win = await app.firstWindow()
   win.on('pageerror', (e) => errors.push(e.message))
   await win.route('https://gobbuzoypsfbrkayfuod.supabase.co/**', handle)
@@ -401,7 +407,7 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   assert.ok(closed.closed_at); assert.equal(closed.closed_by, 'staff-1'); assert.equal(pence(closed.counted_cash), 5000 + cashP - 149 + 100)
   assert.deepEqual([rep.kind, rep.zNumber, rep.sales.count, rep.sales.totalPence, rep.payments.cashPence, rep.payments.cardPence, rep.refunds.totalPence, rep.refunds.vatPence, rep.noSales, rep.discounts.count, rep.discounts.pence, rep.voids.lineCount, rep.voids.saleCount],
     ['Z', 1, server.rows.sales.size, salesP, cashP, cardP, 2249, 125, 1, 1, 50, audits('void_line').length, audits('void_sale').length])
-  assert.deepEqual(rep.drawer, { floatPence: 5000, cashSalesPence: cashP, cashRefundsPence: 149, expectedPence: 5000 + cashP - 149, countedPence: 5000 + cashP - 49, differencePence: 100 })
+  assert.deepEqual(rep.drawer, { floatPence: 5000, cashSalesPence: cashP, cashRefundsPence: 149, expectedPence: 5000 + cashP - 149, countedPence: 5000 + cashP - 49, differencePence: 100, paidOutPence: 0, liftsPence: 0, cashbackPence: 0 })
   assert.deepEqual(rep.cardCheck, { tillPence: cardP - 2100, machinePence: cardP - 2100, differencePence: 0 })
   assert.equal(rep.vat.reduce((t, v) => t + v.grossPence, 0), salesP); assert.equal(audits('z_report').length, 1); assert.equal(audits('x_report')[0].details.report.sales.totalPence, salesP)
   step('Z report: counted cash £1 over is shown; the card machine total matches the till; the day is closed; the full report is saved in the database for the retail app; both reports are logged')
@@ -518,12 +524,64 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   await win.click('text=Void sale'); await because('Scanned by mistake'); await scan('556'); await win.waitForSelector('text=Age check'); await win.click('text=Old enough: sell it'); await totalIs('£9.99')
   await win.click('text=Void sale'); await because('Scanned by mistake'); step('the next sale asks again')
 
+  // ----- v0.14.0: pack barcodes -----
+  await scan('5000112637939'); await win.waitForSelector('text=No product with barcode 5000112637939'); await win.click('text=It is a pack of a product I already sell')
+  await win.fill('[data-testid=pack-search]', 'cola'); await win.click('.results >> text=COLA 500ML'); await win.fill('[data-testid=pack-qty]', '6')
+  await win.waitForSelector('text=/6 x £1\.49 = £8\.94/'); await shot('pack-form'); await win.click('text=Save and sell it'); await totalIs('£8.94')
+  assert.deepEqual(server.packs.map((k) => [k.barcode, k.product_id, k.quantity, k.org_id]), [['5000112637939', 'a1', 6, org]]); assert.match((await lines())[0], /^6 COLA 500ML/)
+  await scan('5000112637939'); await totalIs('£17.88'); assert.equal((await lines()).length, 1); assert.equal(await message(), 'Pack of 6: COLA 500ML.'); step('pack barcode: saved at the till, sells 6 singles; a second scan makes 12 on one line')
+  await win.click('text=Void sale'); await because('Scanned by mistake')
+
+  // ----- v0.14.0: scale labels, and the Setup cards -----
+  const ean = (first12) => { let sum = 0; for (let i = 0; i < 12; i++) sum += Number(first12[i]) * (i % 2 === 0 ? 1 : 3); return first12 + String((10 - (sum % 10)) % 10) }
+  const ham345 = ean('021234500345'), ham1200 = ean('021234501200')
+  await scan(ham345); await win.waitForSelector(`text=No product with barcode ${ham345}`); await win.click('.approval >> text=Cancel'); step('scale labels off: a label is just an unknown barcode')
+  await openSetup(); await win.waitForSelector('.staff >> text=6 x COLA 500ML'); step('Setup lists the pack barcode')
+  await win.click('text=Price in the last 4 digits (most UK scales)'); await win.fill('[data-testid=scale-sample]', ham345)
+  assert.match(await win.textContent('[data-testid=scale-note]'), /reads this as £3\.45, item 0212345\. No product has this item number yet/); await shot('scale-setup')
+  assert.match(await win.textContent('[data-testid=update-note]'), /Version 0\.15\.0 is ready/); await win.click('button:text-is("Update now")'); await win.waitForSelector('text=Yes, close the till and update'); await shot('update-setup'); await win.click('text=Not now'); step('Setup: scale labels switched on and checked; a downloaded update is offered')
+  await win.click('text=Back to till')
+  await scan(ham345); await win.waitForSelector('text=No product yet for scale label 0212345'); await shot('scale-unknown'); await win.click('text=Add it as a new product')
+  assert.equal(await win.inputValue('[data-testid=product-price]'), '3.45'); await win.fill('[data-testid=product-name]', 'Deli ham'); await win.click('.quick >> text=0% (most food)'); await win.click('text=Save and sell it'); await totalIs('£3.45')
+  assert.equal(server.productWrites[server.productWrites.length - 1].barcode, '0212345')
+  await scan(ham1200); await totalIs('£15.45'); await scan(ham345.slice(1)); await totalIs('£18.90'); assert.deepEqual((await lines()).map((l) => l.slice(0, 10)), ['2 Deli ham', '1 Deli ham']); step('scale labels: product added once from a label; every label then sells at its own price, even when the scanner drops the leading 0')
+  await win.click('text=Void sale'); await because('Scanned by mistake')
+
+  // ----- v0.14.0: paid out, cash lift, cashback -----
+  await win.click('.topbar >> text=Menu'); await win.click('button:has-text("Paid out")'); assert.match(await message(), /Type the amount in pence on the keypad first/); step('paid out with no amount typed: asks for the amount')
+  let moveJobs = jobs().length
+  await win.keyboard.type('1500'); await win.click('.topbar >> text=Menu'); await shot('menu-cash'); await win.click('button:has-text("Paid out: £15.00")'); await because('Window cleaner')
+  await win.waitForFunction(() => document.querySelector('.message')?.textContent.includes('Paid out: £15.00. This has been logged.'))
+  for (let i = 0; i < 50 && jobs().length < moveJobs + 2; i++) await win.waitForTimeout(100)
+  assert.deepEqual([...jobs()[moveJobs]], [0x1b, 0x40, ...KICK]); assert.ok(jobs()[moveJobs + 1].includes('PAID OUT') && jobs()[moveJobs + 1].includes('For: Window cleaner'))
+  await win.keyboard.type('2000'); await win.click('.topbar >> text=Menu'); await win.click('button:has-text("Cash lift: £20.00")'); await because('To the safe')
+  await win.waitForFunction(() => document.querySelector('.message')?.textContent.includes('Lifted to the safe: £20.00'))
+  await waitingIs(0); assert.deepEqual([audits('paid_out'), audits('cash_lift')].map((a) => [a.length, a[0].amount, a[0].reason, a[0].approved_by]), [[1, 15, 'Window cleaner', 'staff-1'], [1, 20, 'To the safe', 'staff-1']]); step('paid out and cash lift: manager, reason, drawer opens, slip prints, logged')
+
+  await scan('5000112637922'); await win.keyboard.type('1000'); await win.click('.topbar >> text=Menu'); await win.click('button:has-text("Cashback: £10.00")')
+  assert.match(await win.textContent('[data-testid=cashback]'), /cashback £10\.00.*Card takes £11\.49/); await shot('cashback')
+  await win.click('.pay.by-cash'); assert.match(await message(), /This sale has cashback, so it is paid by card/)
+  await win.click('.pay.by-card'); assert.equal(await win.textContent('[data-testid=card-amount]'), '£11.49'); await shot('cashback-card')
+  await win.click('text=No, declined or cancelled'); assert.match(await message(), /Card not taken, so nothing was saved/); assert.equal(await total(), '£1.49')
+  moveJobs = jobs().length
+  await win.click('.pay.by-card'); await win.click('text=Yes, approved'); assert.equal(await win.textContent('[data-testid=cashback-give]'), 'Give £10.00 cashback from the drawer'); await shot('cashback-done')
+  await win.click('text=Next customer'); await saved(); assert.match(await message(), /plus £10\.00 cashback\. Receipt T2-000015/); await waitingIs(0)
+  const cbSale = [...server.rows.sales.values()].find((x) => x.receipt_no === 'T2-000015'), cbText = jobs()[moveJobs].toString('latin1')
+  assert.deepEqual([...server.rows.payments.values()].filter((x) => x.sale_id === cbSale.id).map((x) => [x.method, x.amount]), [['card', 1.49]]); assert.equal(cbSale.total, 1.49); assert.equal(cbSale.cashbackPence, undefined)
+  assert.deepEqual(audits('cashback').map((a) => [a.sale_id, a.amount]), [[cbSale.id, 10]]); assert.ok(jobs()[moveJobs].includes(KICK) && cbText.includes('Cashback') && cbText.includes('Taken on card') && cbText.includes('\x9c11.49'))
+  assert.equal(await win.locator('[data-testid=cashback]').count(), 0); step('cashback: card takes sale + cashback, cash refused, drawer opens, receipt shows it, the sale itself is unchanged, logged')
+
+  await win.click('.topbar >> text=Menu'); await win.click('text=Reports (X and Z)'); await win.click('text=X report')
+  const xCash = await win.textContent('[data-testid=report]'); await shot('x-report-cash')
+  assert.ok(/Paid out \(1\)\s+-£15\.00/.test(xCash) && /Lifted to the safe \(1\)\s+-£20\.00/.test(xCash) && /Cashback given \(1\)\s+-£10\.00/.test(xCash), xCash)
+  await win.click('.report >> text=Back'); await win.click('.tender >> text=Close'); step('X report: paid out, lift and cashback are taken off what should be in the drawer')
+
   fs.rmSync(printJobs, { recursive: true, force: true }) // the printer "breaks"
   await scan('5000112637922'); await win.click('.pay.by-cash'); await win.click('.quick >> text=Exact')
   await win.waitForSelector('text=/The sale is saved, but the printer did not respond/'); await shot('printer-failed')
-  await win.click('text=Next customer'); await saved(); assert.match(await message(), /Receipt T2-000015/); await waitingIs(0)
-  assert.equal([...server.rows.sales.values()].find((x) => x.receipt_no === 'T2-000015').day_session_id, [...server.rows.day_sessions.values()][1].id)
-  assert.equal(server.rows.sales.size, 15); step('printer broken: the sale is still saved and sent, and the cashier is told the receipt did not print')
+  await win.click('text=Next customer'); await saved(); assert.match(await message(), /Receipt T2-000016/); await waitingIs(0)
+  assert.equal([...server.rows.sales.values()].find((x) => x.receipt_no === 'T2-000016').day_session_id, [...server.rows.day_sessions.values()][1].id)
+  assert.equal(server.rows.sales.size, 16); step('printer broken: the sale is still saved and sent, and the cashier is told the receipt did not print')
   await openSetup()
 
   // ----- disconnect -----

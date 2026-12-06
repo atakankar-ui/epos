@@ -14,12 +14,14 @@ export function Tender(props: {
   start: 'cash' | 'card' // which button on the selling screen was pressed
   online: boolean
   tillId: string
+  cashbackPence?: number // cash to hand over on top: the card machine takes the total plus this
   // Saves the sale on this PC. Returns its receipt number.
   complete: (tender: TenderType[], saleId?: string) => Promise<{ receiptNo: string; saleId: string }>
   onBack: () => void // nothing was paid: back to the basket
   onFinished: (done: Done & { summary: string }) => void // paid and saved: next customer
 }) {
   const { totalPence, online } = props
+  const cashback = props.cashbackPence ?? 0
   const [entry, setEntry] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -119,7 +121,8 @@ export function Tender(props: {
           ) : (
             <>
               <p className="muted big">Paid by card</p>
-              <p className="change" data-testid="change">{formatPence(totalPence)}</p>
+              <p className="change" data-testid="change">{formatPence(totalPence + cashback)}</p>
+              {cashback > 0 && <p className="big cashback-give" data-testid="cashback-give">Give {formatPence(cashback)} cashback from the drawer</p>}
             </>
           )}
           {parts.length > 0 && <p className="muted" data-testid="split">Paid as {done.summary}</p>}
@@ -140,11 +143,12 @@ export function Tender(props: {
       <div className="overlay" role="dialog" aria-label="Card payment">
         <div className="tender done">
           <p className="muted big">Take this on the card machine</p>
-          <p className="change" data-testid="card-amount">{formatPence(Math.min(cardAmount, duePence))}</p>
+          <p className="change" data-testid="card-amount">{formatPence(Math.min(cardAmount, duePence) + cashback)}</p>
+          {cashback > 0 && <p className="muted big">That is {formatPence(duePence)} for the sale and {formatPence(cashback)} cashback</p>}
           <p className="big">Did the card machine say APPROVED?</p>
           {/* Buttons only: a stray scan or the Enter key must never count as "approved". */}
           <button className="primary next" onClick={cardApproved} disabled={busy}>Yes, approved</button>
-          <button className="danger next" disabled={busy} onClick={() => { setCardAmount(null); setError('Card not taken, so nothing was saved. Try the card again, or take cash.') }}>
+          <button className="danger next" disabled={busy} onClick={() => { if (cashback > 0) return props.onBack(); setCardAmount(null); setError('Card not taken, so nothing was saved. Try the card again, or take cash.') }}>
             No, declined or cancelled
           </button>
         </div>

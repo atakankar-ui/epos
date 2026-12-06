@@ -273,3 +273,9 @@ input:focus-visible, button:focus-visible, select:focus-visible, textarea:focus-
 .staff.short li { padding: 4px 14px; }
 .change.age { color: var(--bad); }
 .tabs { flex-wrap: wrap; }
+
+/* v0.14.0: cashback on the selling screen and the payment page, and the "update ready" note. */
+.total.cashback { font-size: 0.95rem; color: var(--brand); font-weight: 600; }
+.cashback-give { color: #15803d; font-weight: 700; }
+.update-ready { background: #ecfdf5; border: 1px solid #86efac; border-radius: 10px; padding: 12px 14px; display: grid; gap: 8px; text-align: left; }
+.update-ready p { margin: 0; }

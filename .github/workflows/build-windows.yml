@@ -28,7 +28,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Till-Setup
-          path: dist/Till-Setup-*.exe
+          path: |
+            dist/Till-Setup-*.exe
+            dist/Till-Setup-*.exe.blockmap
+            dist/latest.yml
           if-no-files-found: error
       - name: Attach the installer to a release
         shell: bash
@@ -38,4 +41,5 @@ jobs:
           # The release is named after the version in package.json, e.g. v0.8.0.
           TAG="v$(node -p "require('./package.json').version")"
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --target "$GITHUB_SHA" --title "Till $TAG" --notes "Windows installer for the till. Download the Till-Setup file below and run it on the till PC."
-          gh release upload "$TAG" dist/Till-Setup-*.exe --clobber
+          # latest.yml and the blockmap are what tills already installed read to update themselves.
+          gh release upload "$TAG" dist/Till-Setup-*.exe dist/Till-Setup-*.exe.blockmap dist/latest.yml --clobber

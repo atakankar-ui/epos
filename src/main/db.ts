@@ -10,6 +10,7 @@ import { refundReceiptNumber, type RefundDraft, type RefundRecord, type Refunded
 import type { AuditRow } from '../shared/audit'
 import type { Staff } from '../shared/staff'
 import type { Offer } from '../shared/offers'
+import type { Pack } from '../shared/packs'
 import type { QuickButton } from '../shared/buttons'
 import { withReceipt, type SaleDraft, type SaleRecord } from '../shared/sale'
 
@@ -115,7 +116,7 @@ export class LocalDb {
     this.transaction(() => {
       const waiting = this.getState().waiting
       if (waiting > 0) throw new Error(`${waiting} sales or records are still waiting to be sent. Connect to the internet and send them first.`)
-      this.db.exec("delete from meta where key in ('binding', 'products_synced_at', 'shop_details', 'staff', 'parked', 'offers', 'buttons'); delete from products;")
+      this.db.exec("delete from meta where key in ('binding', 'products_synced_at', 'shop_details', 'staff', 'parked', 'offers', 'buttons', 'packs'); delete from products;")
     })
   }
 
@@ -342,6 +343,16 @@ export class LocalDb {
 
   setButtons(buttons: QuickButton[]): void {
     this.setMeta('buttons', JSON.stringify(buttons))
+  }
+
+  // ---------- pack barcodes (a copy, so they work offline) ----------
+  getPacks(): Pack[] {
+    const raw = this.getMeta('packs')
+    return raw ? (JSON.parse(raw) as Pack[]) : []
+  }
+
+  setPacks(packs: Pack[]): void {
+    this.setMeta('packs', JSON.stringify(packs))
   }
 
   // ---------- multi-buy offers (a copy, so they work offline) ----------

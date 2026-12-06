@@ -68,16 +68,18 @@ export function addProduct(
   product: Product,
   newLineId: string,
   keyedPricePence?: number,
+  qty = 1, // more than one when a pack barcode was scanned
 ): { basket: Basket; lineId: string } {
+  if (!Number.isInteger(qty) || qty < 1 || qty > MAX_QTY) throw new Error(`Quantity must be between 1 and ${MAX_QTY}.`)
   const unitPence = keyedPricePence ?? product.pricePence
   if (unitPence === null || unitPence === undefined || unitPence <= 0) {
     throw new Error('This product has no price.')
   }
   const existing = basket.lines.find(
-    (l) => !l.voided && l.productId === product.id && l.unitPence === unitPence && l.originalUnitPence === undefined && l.discount === undefined && l.qty < MAX_QTY,
+    (l) => !l.voided && l.productId === product.id && l.unitPence === unitPence && l.originalUnitPence === undefined && l.discount === undefined && l.qty + qty <= MAX_QTY,
   )
   if (existing) {
-    return { basket: setQty(basket, existing.id, existing.qty + 1), lineId: existing.id }
+    return { basket: setQty(basket, existing.id, existing.qty + qty), lineId: existing.id }
   }
   const line: Line = {
     id: newLineId,
@@ -85,7 +87,7 @@ export function addProduct(
     name: product.name,
     barcode: product.barcode,
     unitPence,
-    qty: 1,
+    qty,
     vatRate: product.vatRate ?? VAT_WHEN_UNKNOWN,
     voided: false,
     priceKeyed: keyedPricePence !== undefined,

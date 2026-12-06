@@ -14,6 +14,10 @@ import { applyOffers, type Offer } from '../../../shared/offers'
 import { buttonsOn, tabsOf, type QuickButton } from '../../../shared/buttons'
 import type { Answer } from './Approval'
 import { ProductForm } from './ProductForm'
+import { PackForm } from './PackForm'
+import { buildPackIndex, findPack, type Pack } from '../../../shared/packs'
+import { readScaleLabel, type ScaleFormat } from '../../../shared/scale'
+import { CASH_LIFT_REASONS, CASH_MOVE_WORDS, cashSlip, MAX_CASHBACK_PENCE, PAID_OUT_REASONS, type CashMoveKind } from '../../../shared/cash'
 import type { ProductInput } from '../lib/productEdit'
 import type { TillTools } from './Till'
 
@@ -30,12 +34,15 @@ function tileColour(name: string): string {
 }
 const MAX_ENTRY = 14 // the longest barcode a scanner sends
 
-export function Selling({ index, offers, buttons, onPay, onLooseRefund, onSaveProduct, onReceipts, online, tillId, tools, blocked, onRefund, onReports, onLock, onSetup, menu, setMenu }: {
+export function Selling({ index, offers, buttons, packs, onSavePack, tillName, onPay, onLooseRefund, onSaveProduct, onReceipts, online, tillId, tools, blocked, onRefund, onReports, onLock, onSetup, menu, setMenu }: {
   index: ProductIndex
   offers: Offer[] // the shop's multi-buy offers
   buttons: QuickButton[] // the shop's own product buttons
+  packs: Pack[] // barcodes on cases and multi-packs that sell as several of one product
+  onSavePack: (barcode: string, productId: string, quantity: number) => Promise<Pack>
+  tillName: string
   // Saves the sale on this PC and returns its receipt number.
-  onPay: (basket: Basket, tender: TenderType | TenderType[], saleId?: string) => Promise<{ receiptNo: string; saleId: string }>
+  onPay: (basket: Basket, tender: TenderType | TenderType[], saleId?: string, cashbackPence?: number) => Promise<{ receiptNo: string; saleId: string }>
   // Refunds what is in the basket, in cash, with no receipt.
   onLooseRefund: (basket: Basket, answer: Answer) => Promise<{ receiptNo: string; totalPence: number }>
   // Adds a product to the shop's list (productId null) or corrects one. Returns it as saved.
@@ -66,7 +73,7 @@ export function Selling({ index, offers, buttons, onPay, onLooseRefund, onSavePr
   // Which tab of product buttons is showing: one of the shop's own ("tab:Bakery"), or a built-in one.
   const [tab, setTab] = useState<string>('auto')
   const [ageOk, setAgeOk] = useState(false) // the age check has been passed for this sale
-  const [ageAsk, setAgeAsk] = useState<{ product: Product; keyedPrice?: number } | null>(null)
+  const [ageAsk, setAgeAsk] = useState<{ product: Product; keyedPrice?: number; qty: number } | null>(null)
   const [topIds, setTopIds] = useState<string[]>([])
   const [cardOn, setCardOn] = useState(true)
   const [discounting, setDiscounting] = useState<'line' | 'sale' | null>(null)
@@ -75,6 +82,11 @@ export function Selling({ index, offers, buttons, onPay, onLooseRefund, onSavePr
   const [unknown, setUnknown] = useState<string | null>(null) // a scanned barcode the shop has no product for
   const [adding, setAdding] = useState<string | null>(null) // the barcode a new product is being added for
   const [fixing, setFixing] = useState<Product | null>(null)
+  const [packing, setPacking] = useState<string | null>(null) // the barcode being saved as a pack
+  const [scale, setScale] = useState<ScaleFormat>('off')
+  const [cashback, setCashback] = useState(0) // pence to hand over on top of this card sale
+  const pendingQty = useRef(1) // how many to add once the price being asked for is typed
+  const pendingPrice = useRef<number | undefined>(undefined) // the price on a scale label whose product is being added
   const listRef = useRef<HTMLUListElement>(null)
 
   const sums = useMemo(() => totals(basket), [basket])
@@ -91,18 +103,23 @@ export function Selling({ index, offers, buttons, onPay, onLooseRefund, onSavePr
     void window.till.local.topProductIds(24).then(setTopIds)
     void window.till.hardware.getConfig().then((c) => setCardOn(c.card !== 'off'))
     void window.till.local.getParked().then(setParked)
+    void window.till.local.getScale().then(setScale)
   }, [])
+
+  const productsById = useMemo(() => new Map(index.all.map((p) => [p.id, p])), [index])
+  const packIndex = useMemo(() => buildPackIndex(packs), [packs])
 
   const say = (kind: Message['kind'], text: string) => setMessage({ kind, text })
 
-  const sell = useCallback((product: Product, keyedPrice?: number, ageChecked = false) => {
+  const sell = useCallback((product: Product, keyedPrice?: number, ageChecked = false, qty = 1) => {
     // Alcohol, tobacco and the like: ask once per sale, before the item goes in the basket.
     if (product.minAge && !ageOk && !ageChecked) {
-      setAgeAsk({ product, keyedPrice })
+      setAgeAsk({ product, keyedPrice, qty })
       setEntry('')
       return
     }
     if (product.pricePence === null && keyedPrice === undefined) {
+      pendingQty.current = qty
       setNeedsPrice(product)
       setEntry('')
       say('info', `${product.name} has no price. Type the price in pence and press Enter.`)
@@ -110,7 +127,7 @@ export function Selling({ index, offers, buttons, onPay, onLooseRefund, onSavePr
     }
     const newLineId = crypto.randomUUID()
     setSale((current) => {
-      const added = addProduct(current.basket, product, newLineId, keyedPrice)
+      const added = addProduct(current.basket, product, newLineId, keyedPrice, qty)
       return { basket: added.basket, selectedId: added.lineId }
     })
     setNeedsPrice(null)
@@ -120,7 +137,7 @@ export function Selling({ index, offers, buttons, onPay, onLooseRefund, onSavePr
 
   // A new sale starts with no age check done.
   const empty = sale.basket.lines.length === 0
-  useEffect(() => { if (empty) setAgeOk(false) }, [empty])
+  useEffect(() => { if (empty) { setAgeOk(false); setCashback(0) } }, [empty])
 
   function ageAnswer(old: boolean) {
     const asked = ageAsk
@@ -128,7 +145,7 @@ export function Selling({ index, offers, buttons, onPay, onLooseRefund, onSavePr
     if (!asked) return
     if (old) {
       setAgeOk(true)
-      sell(asked.product, asked.keyedPrice, true)
+      sell(asked.product, asked.keyedPrice, true, asked.qty)
     } else {
       // Log first, then say so: the message must never claim a log entry that was not written.
       void logged({ action: 'age_refused', reason: 'No proof of age', details: { name: asked.product.name, min_age: asked.product.minAge, product_id: asked.product.id } })
@@ -141,18 +158,26 @@ export function Selling({ index, offers, buttons, onPay, onLooseRefund, onSavePr
     if (needsPrice) {
       const price = keyedPence(entry)
       if (!price) return say('error', 'Type the price in pence first, for example 149 for £1.49.')
-      return sell(needsPrice, price)
+      return sell(needsPrice, price, false, pendingQty.current)
     }
     if (!entry) return
     const product = findByBarcode(index, entry)
-    if (!product) {
-      say('error', `No product with barcode ${entry}.`)
-      setUnknown(entry) // offer to add it
-      setEntry('')
+    if (product) return sell(product)
+    // The barcode on a case or multi-pack: several of a product the shop already has.
+    const pack = findPack(packIndex, entry, productsById)
+    if (pack) {
+      sell(pack.product, undefined, false, pack.pack.quantity)
+      if (pack.product.pricePence !== null) say('info', `Pack of ${pack.pack.quantity}: ${pack.product.name}.`)
       return
     }
-    sell(product)
-  }, [entry, index, needsPrice, sell])
+    // A label from the shop's own scale: the price is inside the barcode.
+    const label = readScaleLabel(entry, scale)
+    const weighed = label ? index.byScaleItem.get(label.item) : undefined
+    if (label && weighed) return sell(weighed, label.pricePence)
+    say('error', label ? `No product yet for scale label ${label.item}.` : `No product with barcode ${entry}.`)
+    setUnknown(entry) // offer to add it
+    setEntry('')
+  }, [entry, index, needsPrice, packIndex, productsById, scale, sell])
 
   const press = useCallback((key: string) => {
     if (key === 'C') {
@@ -167,7 +192,7 @@ export function Selling({ index, offers, buttons, onPay, onLooseRefund, onSavePr
   // A barcode scanner behaves like a keyboard: it types the digits, then Enter.
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (paying || blocked || menu || discounting || showParked || unknown || adding || fixing || ageAsk) return // another page has the keyboard; a scan must not add items now
+      if (paying || blocked || menu || discounting || showParked || unknown || adding || fixing || packing || ageAsk) return // another page has the keyboard; a scan must not add items now
       const target = event.target as HTMLElement | null
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return // typing in the search box
       if (event.ctrlKey || event.altKey || event.metaKey) return
@@ -178,7 +203,7 @@ export function Selling({ index, offers, buttons, onPay, onLooseRefund, onSavePr
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [adding, ageAsk, blocked, discounting, enter, fixing, menu, paying, press, showParked, unknown])
+  }, [adding, ageAsk, blocked, discounting, enter, fixing, menu, packing, paying, press, showParked, unknown])
 
   // Keep the newest or selected line in view.
   useEffect(() => {
@@ -265,10 +290,56 @@ export function Selling({ index, offers, buttons, onPay, onLooseRefund, onSavePr
   // Changing the shop's product list needs a manager once staff exist.
   const mayEditProducts = async (title: string) => !tools.hasStaff || (await tools.ask({ title, manager: true, reasons: [] })) !== null
 
+  // A scale label is saved under the 7 digits every label for that item starts with, and sold at this label's price.
+  const unknownLabel = unknown ? readScaleLabel(unknown, scale) : null
+
   async function startAdding() {
     const barcode = unknown
+    const label = unknownLabel
     setUnknown(null)
-    if (barcode && (await mayEditProducts('Add a new product'))) setAdding(barcode)
+    if (!barcode || !(await mayEditProducts('Add a new product'))) return
+    pendingPrice.current = label?.pricePence
+    setAdding(label ? label.item : barcode)
+  }
+
+  async function startPacking() {
+    const barcode = unknown
+    setUnknown(null)
+    if (barcode && (await mayEditProducts('Save a pack barcode'))) setPacking(barcode)
+  }
+
+  // Manager only: cash leaves the drawer for something that is not a sale (paid out), or goes to the safe (lift).
+  async function cashMove(kind: CashMoveKind) {
+    setMenu(false)
+    const amount = keyedPence(entry)
+    const words = CASH_MOVE_WORDS[kind]
+    if (!amount) return say('error', `Type the amount in pence on the keypad first, then choose it from the Menu. For example 2000 for ${formatPence(2000)}.`)
+    const answer = await tools.ask({ title: `${kind === 'paid_out' ? 'Pay out' : 'Lift'} ${formatPence(amount)} from the drawer?`, manager: true, reasons: kind === 'paid_out' ? PAID_OUT_REASONS : CASH_LIFT_REASONS })
+    if (!answer) return
+    if (!(await logged({ action: kind, reason: answer.reason, approvedBy: answer.approvedBy, amountPence: amount }))) return
+    setEntry('')
+    const hw = window.till.hardware
+    const opened = await hw.openDrawer()
+    // A slip to leave in the drawer in place of the cash, when there is a printer.
+    if ((await hw.getConfig()).printer.kind !== 'none') {
+      const shop = await hw.getShopDetails()
+      void hw.printLines(cashSlip({ kind, amountPence: amount, reason: answer.reason, shopName: shop.name, tillName, by: null, at: new Date() }))
+    }
+    say(opened.ok ? 'info' : 'error', `${words.done}: ${formatPence(amount)}. This has been logged${opened.ok ? '.' : `, but the drawer did not open: ${opened.message}`}`)
+  }
+
+  // Cashback: the customer pays extra on their card and is handed that much from the drawer.
+  function setCashbackFromEntry() {
+    setMenu(false)
+    if (cashback > 0) { setCashback(0); return say('info', 'Cashback removed from this sale.') }
+    const amount = keyedPence(entry)
+    if (!cardOn) return say('error', 'Card payments are switched off for this till, so there is no cashback.')
+    if (!hasLiveLines(basket)) return say('error', 'Cashback goes with a sale. Scan the items first.')
+    if (!amount) return say('error', 'Type the cashback amount in pence on the keypad first, then choose Cashback from the Menu. For example 1000 for £10.00.')
+    if (amount > MAX_CASHBACK_PENCE) return say('error', `Cashback can be at most ${formatPence(MAX_CASHBACK_PENCE)}.`)
+    setCashback(amount)
+    setEntry('')
+    say('info', `Cashback ${formatPence(amount)} added. Press Card: the card machine takes ${formatPence(sums.totalPence + amount)}.`)
   }
 
   async function startFixing() {
@@ -352,7 +423,7 @@ export function Selling({ index, offers, buttons, onPay, onLooseRefund, onSavePr
   function saleFinished(done: { receiptNo: string; method: 'cash' | 'card'; changePence: number; summary: string }) {
     const how = done.summary.includes('+') ? `(${done.summary})${done.changePence > 0 ? `, ${formatPence(done.changePence)} change` : ''}`
       : done.method === 'card' ? 'card' : done.changePence > 0 ? `cash, ${formatPence(done.changePence)} change` : 'cash'
-    say('info', `Sale saved: ${formatPence(sums.totalPence)} ${how}. Receipt ${done.receiptNo}.`)
+    say('info', `Sale saved: ${formatPence(sums.totalPence)} ${how}${cashback > 0 ? `, plus ${formatPence(cashback)} cashback` : ''}. Receipt ${done.receiptNo}.`)
     setSale({ basket: emptyBasket, selectedId: null })
     setEntry('')
     setNeedsPrice(null)
@@ -366,7 +437,6 @@ export function Selling({ index, offers, buttons, onPay, onLooseRefund, onSavePr
 
   // The shop's own tabs come first. Until it has made some, "No barcode" stands in for them.
   const ownTabs = useMemo(() => tabsOf(buttons), [buttons])
-  const productsById = useMemo(() => new Map(index.all.map((p) => [p.id, p])), [index])
   const shown = tab.startsWith('tab:') && !ownTabs.includes(tab.slice(4)) ? 'auto' : tab
   const current = shown === 'auto' ? (ownTabs.length ? `tab:${ownTabs[0]}` : 'nobarcode') : shown
   const tiles: Array<{ product: Product; colour: string }> = current.startsWith('tab:')
@@ -426,6 +496,7 @@ export function Selling({ index, offers, buttons, onPay, onLooseRefund, onSavePr
             <span>{sums.itemCount} {sums.itemCount === 1 ? 'item' : 'items'}{sums.discountPence > 0 && <b className="off" data-testid="saved"> · saved {formatPence(sums.discountPence)}</b>}</span>
             <strong data-testid="total">{formatPence(sums.totalPence)}</strong>
           </div>
+          {cashback > 0 && <div className="total cashback" data-testid="cashback"><span>+ cashback {formatPence(cashback)}</span><span>Card takes {formatPence(sums.totalPence + cashback)}</span></div>}
         </footer>
       </section>
 
@@ -486,12 +557,12 @@ export function Selling({ index, offers, buttons, onPay, onLooseRefund, onSavePr
         </div>
 
         <div className="pays">
-          <button className="pay by-cash" onClick={() => setPaying('cash')} disabled={!hasLiveLines(basket)}>
+          <button className="pay by-cash" onClick={() => (cashback > 0 ? say('error', 'This sale has cashback, so it is paid by card. To take cash instead, remove the cashback in the Menu.') : setPaying('cash'))} disabled={!hasLiveLines(basket)}>
             <span>Cash</span><small>{hasLiveLines(basket) ? formatPence(sums.totalPence) : '\u00a0'}</small>
           </button>
           {cardOn && (
             <button className="pay by-card" onClick={() => setPaying('card')} disabled={!hasLiveLines(basket)}>
-              <span>Card</span><small>{hasLiveLines(basket) ? formatPence(sums.totalPence) : '\u00a0'}</small>
+              <span>Card</span><small>{hasLiveLines(basket) ? formatPence(sums.totalPence + cashback) : '\u00a0'}</small>
             </button>
           )}
         </div>
@@ -499,9 +570,9 @@ export function Selling({ index, offers, buttons, onPay, onLooseRefund, onSavePr
 
       {paying && (
         <Tender
-          totalPence={sums.totalPence} start={paying} online={online} tillId={tillId}
-          complete={(tender, saleId) => onPay(basket, tender, saleId)}
-          onBack={() => setPaying(null)} onFinished={saleFinished}
+          totalPence={sums.totalPence} start={paying} online={online} tillId={tillId} cashbackPence={cashback}
+          complete={(tender, saleId) => onPay(basket, tender, saleId, cashback)}
+          onBack={() => { setPaying(null); if (cashback > 0) say('error', 'Card not taken, so nothing was saved. The cashback is still on this sale.') }} onFinished={saleFinished}
         />
       )}
 
@@ -522,9 +593,12 @@ export function Selling({ index, offers, buttons, onPay, onLooseRefund, onSavePr
       {unknown && (
         <div className="overlay" role="dialog" aria-label="Unknown barcode">
           <div className="tender approval">
-            <h2>No product with barcode {unknown}</h2>
-            <p className="muted">Add it now and it will scan from here on, on every till. Or, to sell it just this once: cancel, type the price and press Misc item.</p>
+            <h2>{unknownLabel ? `No product yet for scale label ${unknownLabel.item}` : `No product with barcode ${unknown}`}</h2>
+            <p className="muted">{unknownLabel
+              ? `This is a label from the shop's scale, priced ${formatPence(unknownLabel.pricePence)}. Add the product once and every label for it will scan from here on, each at its own price.`
+              : 'Add it now and it will scan from here on, on every till. Or, to sell it just this once: cancel, type the price and press Misc item.'}</p>
             <button className="primary take" onClick={() => void startAdding()}>Add it as a new product</button>
+            {!unknownLabel && <button onClick={() => void startPacking()}>It is a pack of a product I already sell</button>}
             <button onClick={() => setUnknown(null)}>Cancel</button>
           </div>
         </div>
@@ -533,7 +607,21 @@ export function Selling({ index, offers, buttons, onPay, onLooseRefund, onSavePr
       {adding && (
         <ProductForm
           title="New product" barcode={adding} online={online} onCancel={() => setAdding(null)}
-          onSave={async (input) => { const product = await onSaveProduct(null, input); setAdding(null); sell(product) }}
+          startPence={pendingPrice.current}
+          note={pendingPrice.current ? 'A scale-label product. Every label carries its own price, so the price here is only what the till charges if it is sold without a label.' : undefined}
+          onSave={async (input) => { const product = await onSaveProduct(null, input); setAdding(null); sell(product, pendingPrice.current) }}
+        />
+      )}
+
+      {packing && (
+        <PackForm
+          barcode={packing} index={index} online={online} onCancel={() => setPacking(null)}
+          onSave={async (product, quantity) => {
+            if (findByBarcode(index, packing)) throw new Error('That barcode already belongs to a product.')
+            await onSavePack(packing, product.id, quantity)
+            setPacking(null)
+            sell(product, undefined, false, quantity)
+          }}
         />
       )}
 
@@ -600,6 +688,9 @@ export function Selling({ index, offers, buttons, onPay, onLooseRefund, onSavePr
               <button onClick={() => { setMenu(false); onReceipts() }}>Receipts (reprint, gift receipt)</button>
               <button onClick={() => void startFixing()}>Fix the selected product (name, price, VAT)</button>
               <button onClick={() => void noSale()}>Open drawer (no sale)</button>
+              <button onClick={() => void cashMove('paid_out')}>Paid out{keyedPence(entry) ? `: ${formatPence(Number(entry))}` : ''}<small className="muted"> · cash from the drawer to pay for something</small></button>
+              <button onClick={() => void cashMove('cash_lift')}>Cash lift{keyedPence(entry) ? `: ${formatPence(Number(entry))}` : ''}<small className="muted"> · cash from the drawer to the safe</small></button>
+              {cardOn && <button onClick={setCashbackFromEntry}>{cashback > 0 ? `Remove the cashback (${formatPence(cashback)})` : `Cashback${keyedPence(entry) ? `: ${formatPence(Number(entry))}` : ''}`}{cashback === 0 && <small className="muted"> · cash handed over on a card sale</small>}</button>}
               <button onClick={() => { setMenu(false); if (basket.lines.length > 0) say('error', 'Finish or void this sale before running a report.'); else onReports() }}>Reports (X and Z)</button>
               {onLock && <button onClick={() => { setMenu(false); if (basket.lines.length > 0) say('error', 'Finish or void this sale before locking the till.'); else onLock() }}>Lock the till</button>}
             </div>

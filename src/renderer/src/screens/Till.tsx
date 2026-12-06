@@ -7,6 +7,9 @@ import { pullShopDetails } from '../lib/shopDetails'
 import { pullStaff } from '../lib/staff'
 import { pullOffers } from '../lib/offers'
 import { pullButtons } from '../lib/buttons'
+import { addPack, pullPacks } from '../lib/packs'
+import type { Pack } from '../../../shared/packs'
+import type { UpdateState } from '../../../shared/updates'
 import type { QuickButton } from '../../../shared/buttons'
 import type { Offer } from '../../../shared/offers'
 import { syncOnce, type SyncStatus } from '../lib/sync'
@@ -51,6 +54,8 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
   const [staff, setStaff] = useState<Staff[]>([])
   const [offers, setOffers] = useState<Offer[]>([])
   const [buttons, setButtons] = useState<QuickButton[]>([])
+  const [packs, setPacks] = useState<Pack[]>([])
+  const [update, setUpdate] = useState<UpdateState | null>(null)
   const [current, setCurrent] = useState<Staff | null>(null)
   const [asking, setAsking] = useState<{ ask: Ask; resolve: (a: Answer | null) => void } | null>(null)
   const [refunding, setRefunding] = useState(false)
@@ -67,6 +72,7 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
     const [products, state, people, openDay, deals] = await Promise.all([window.till.local.getProducts(), window.till.local.getState(), window.till.local.getStaff(), window.till.local.currentDay(), window.till.local.getOffers()])
     setOffers(deals)
     setButtons(await window.till.local.getButtons())
+    setPacks(await window.till.local.getPacks())
     setDay(openDay)
     setIndex(buildIndex(products))
     setProductsAt(state.productsSyncedAt)
@@ -92,6 +98,7 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
           await pullStaff(binding)
           await pullOffers(binding).catch(() => undefined) // a shop whose database has no offers yet simply has none
           await pullButtons(binding).catch(() => undefined) // likewise for product buttons
+          await pullPacks(binding).catch(() => undefined) // and pack barcodes
           await loadLocal()
         }
       }
@@ -120,6 +127,14 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
     }
   }, [loadLocal, sync])
 
+  // Has a newer version of the till been downloaded? Asked once a minute; it never interrupts a sale.
+  useEffect(() => {
+    const read = () => void window.till.updates.status().then(setUpdate, () => undefined)
+    read()
+    const timer = setInterval(read, 60_000)
+    return () => clearInterval(timer)
+  }, [])
+
   // Someone who has been removed (or whose PIN changed elsewhere) is signed out.
   useEffect(() => {
     if (current && !activeStaff(staff).some((s) => s.id === current.id && s.pinHash === current.pinHash)) setCurrent(null)
@@ -139,16 +154,33 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
   }), [binding, current, staff, sync])
 
   // Save the sale on this PC first. Only then is it "done"; sending happens after.
-  const completeSale = useCallback(async (basket: Basket, tender: Tender | Tender[], saleId?: string) => {
+  const completeSale = useCallback(async (basket: Basket, tender: Tender | Tender[], saleId?: string, cashbackPence = 0) => {
     const draft = buildSale({
       basket, orgId: binding.orgId, tillId: binding.tillId, staffId: current?.id ?? null, soldAt: new Date(),
-      tender, saleId, newId: () => crypto.randomUUID(),
+      tender, saleId, newId: () => crypto.randomUUID(), cashbackPence,
     })
     const saved = await window.till.local.saveSale(draft)
     setStatus((s) => ({ ...s, waiting: s.waiting + 1 }))
+    if (cashbackPence > 0) {
+      // The sale (with its cashback) is already safe on this PC and counted in the day's report. This entry
+      // is how the shop's records hear about it; it must never undo a sale the card machine has approved.
+      await window.till.local.logAudit(auditRow({
+        id: crypto.randomUUID(), orgId: binding.orgId, tillId: binding.tillId, at: new Date(), staffId: current?.id ?? null,
+        action: 'cashback', reason: null, saleId: saved.saleId, amountPence: cashbackPence, details: { receipt_no: saved.receiptNo },
+      })).then(() => setStatus((s) => ({ ...s, waiting: s.waiting + 1 })), () => undefined)
+    }
     void sync()
     return saved
   }, [binding, current, sync])
+
+  // A pack barcode added at the till: save it for the whole shop, then into this till's own copy.
+  const savePack = useCallback(async (barcode: string, productId: string, quantity: number) => {
+    const pack = await addPack(binding, { barcode, productId, quantity })
+    const next = [...packs.filter((p) => p.id !== pack.id), pack]
+    await window.till.local.setPacks(next)
+    setPacks(next)
+    return pack
+  }, [binding, packs])
 
   // A refund with no receipt: the returned goods are in the basket; pay out in cash and log it.
   const looseRefund = useCallback(async (basket: Basket, answer: Answer) => {
@@ -177,7 +209,7 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
   if (setup) {
     return (
       <Setup
-        binding={binding} status={status} productsAt={productsAt} wrongShop={wrongShop} staff={staff} offers={offers} buttons={buttons} index={index}
+        binding={binding} status={status} productsAt={productsAt} wrongShop={wrongShop} staff={staff} offers={offers} buttons={buttons} packs={packs} index={index}
         onBack={() => setSetup(false)} onSync={() => sync(true)} onDisconnected={onDisconnected}
       />
     )
@@ -212,10 +244,10 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
       ) : locked ? (
         <StaffGate staff={staff} onSignedIn={setCurrent} />
       ) : !day ? (
-        <StartDay tools={tools} onStarted={(d) => { setDay(d); setStatus((s) => ({ ...s, waiting: s.waiting + 1 })); void sync() }} onReports={() => setReporting(true)} />
+        <StartDay tools={tools} onStarted={(d) => { setDay(d); setStatus((s) => ({ ...s, waiting: s.waiting + 1 })); void sync() }} onReports={() => setReporting(true)} update={update} />
       ) : (
         <Selling
-          index={index} offers={offers} buttons={buttons} onPay={completeSale} onLooseRefund={looseRefund} onSaveProduct={saveProduct} onReceipts={() => setReceipts(true)} online={status.link === 'online'} tillId={binding.tillId}
+          index={index} offers={offers} buttons={buttons} packs={packs} onSavePack={savePack} tillName={binding.tillName} onPay={completeSale} onLooseRefund={looseRefund} onSaveProduct={saveProduct} onReceipts={() => setReceipts(true)} online={status.link === 'online'} tillId={binding.tillId}
           tools={tools} blocked={!!asking || refunding || reporting || receipts}
           onRefund={() => setRefunding(true)} onReports={() => setReporting(true)}
           onSetup={() => setSetup(true)} menu={menu} setMenu={setMenu} onLock={current ? () => setCurrent(null) : undefined}

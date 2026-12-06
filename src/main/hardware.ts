@@ -58,7 +58,7 @@ export function registerHardware(db: LocalDb, getWindow: () => BrowserWindow | u
     if (c.printer.kind === 'none') return { printed: false, drawer: false }
     const record = db.getSale(String(saleId))
     if (!record) throw new Error('That sale is not on this till.')
-    const kickDrawer = c.drawer && record.payments.some((p) => p.method === 'cash')
+    const kickDrawer = c.drawer && (record.payments.some((p) => p.method === 'cash') || !!record.cashbackPence) // cashback is handed over from the drawer
     if (c.autoPrint) {
       await sendToPrinter(c.printer, toEscPos(receiptLines(saleId, false), c.columns, { kickDrawer }))
     } else if (kickDrawer) {

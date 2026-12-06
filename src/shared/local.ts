@@ -3,6 +3,8 @@ import type { Product } from './products'
 import type { Basket } from './basket'
 import type { Offer } from './offers'
 import type { QuickButton } from './buttons'
+import type { Pack } from './packs'
+import type { ScaleFormat } from './scale'
 import type { SaleDraft, SaleRecord } from './sale'
 import type { RefundDraft, RefundRecord, Refunded } from './refund'
 import type { AuditRow } from './audit'
@@ -81,6 +83,11 @@ export type LocalApi = {
   setButtons(buttons: QuickButton[]): Promise<void>
   getOffers(): Promise<Offer[]>
   setOffers(offers: Offer[]): Promise<void>
+  getPacks(): Promise<Pack[]>
+  setPacks(packs: Pack[]): Promise<void>
+  // How this shop's scale labels hold their price. Kept per PC, like the printer settings.
+  getScale(): Promise<ScaleFormat>
+  setScale(format: ScaleFormat): Promise<void>
   getParked(): Promise<ParkedSale[]>
   setParked(parked: ParkedSale[]): Promise<void>
 }
