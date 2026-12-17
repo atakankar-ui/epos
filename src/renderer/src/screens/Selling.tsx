@@ -20,6 +20,7 @@ import { readScaleLabel, type ScaleFormat } from '../../../shared/scale'
 import { CASH_LIFT_REASONS, CASH_MOVE_WORDS, cashSlip, MAX_CASHBACK_PENCE, PAID_OUT_REASONS, type CashMoveKind } from '../../../shared/cash'
 import type { ProductInput } from '../lib/productEdit'
 import type { TillTools } from './Till'
+import { Dashboard } from './Dashboard'
 
 type Message = { kind: 'info' | 'error'; text: string }
 
@@ -34,7 +35,7 @@ function tileColour(name: string): string {
 }
 const MAX_ENTRY = 14 // the longest barcode a scanner sends
 
-export function Selling({ index, offers, buttons, packs, onSavePack, tillName, onPay, onLooseRefund, onSaveProduct, onReceipts, online, tillId, tools, blocked, onRefund, onReports, onLock, onSetup, menu, setMenu }: {
+export function Selling({ index, offers, buttons, packs, onSavePack, tillName, onPay, onLooseRefund, onSaveProduct, onReceipts, online, tillId, tools, blocked, onRefund, onReports, onLock, onSetup, menu, setMenu, dayId, who, seeFigures, waiting }: {
   index: ProductIndex
   offers: Offer[] // the shop's multi-buy offers
   buttons: QuickButton[] // the shop's own product buttons
@@ -56,7 +57,11 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
   onReports: () => void
   onLock?: () => void
   onSetup: () => void
-  menu: boolean // the Menu button lives in the top bar
+  menu: boolean // the Dashboard button lives in the top bar
+  dayId: string // the open trading day, for the dashboard's figures
+  who: string | null
+  seeFigures: boolean // today's takings on the dashboard: managers only once staff exist
+  waiting: number
   setMenu: (open: boolean) => void
 }) {
   // The basket and which line is selected change together, so they live together.
@@ -90,6 +95,7 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
   const listRef = useRef<HTMLUListElement>(null)
 
   const sums = useMemo(() => totals(basket), [basket])
+  const typedPence = keyedPence(entry)
   const selected = basket.lines.find((l) => l.id === selectedId && !l.voided) ?? null
   const results = useMemo(() => (tab === 'search' ? searchProducts(index, query) : []), [index, query, tab])
   // Items with a price but no barcode: the ones a cashier cannot scan.
@@ -313,7 +319,7 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
     setMenu(false)
     const amount = keyedPence(entry)
     const words = CASH_MOVE_WORDS[kind]
-    if (!amount) return say('error', `Type the amount in pence on the keypad first, then choose it from the Menu. For example 2000 for ${formatPence(2000)}.`)
+    if (!amount) return say('error', `Type the amount in pence on the keypad first, then choose it on the Dashboard. For example 2000 for ${formatPence(2000)}.`)
     const answer = await tools.ask({ title: `${kind === 'paid_out' ? 'Pay out' : 'Lift'} ${formatPence(amount)} from the drawer?`, manager: true, reasons: kind === 'paid_out' ? PAID_OUT_REASONS : CASH_LIFT_REASONS })
     if (!answer) return
     if (!(await logged({ action: kind, reason: answer.reason, approvedBy: answer.approvedBy, amountPence: amount }))) return
@@ -335,7 +341,7 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
     const amount = keyedPence(entry)
     if (!cardOn) return say('error', 'Card payments are switched off for this till, so there is no cashback.')
     if (!hasLiveLines(basket)) return say('error', 'Cashback goes with a sale. Scan the items first.')
-    if (!amount) return say('error', 'Type the cashback amount in pence on the keypad first, then choose Cashback from the Menu. For example 1000 for £10.00.')
+    if (!amount) return say('error', 'Type the cashback amount in pence on the keypad first, then choose Cashback on the Dashboard. For example 1000 for £10.00.')
     if (amount > MAX_CASHBACK_PENCE) return say('error', `Cashback can be at most ${formatPence(MAX_CASHBACK_PENCE)}.`)
     setCashback(amount)
     setEntry('')
@@ -557,7 +563,7 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
         </div>
 
         <div className="pays">
-          <button className="pay by-cash" onClick={() => (cashback > 0 ? say('error', 'This sale has cashback, so it is paid by card. To take cash instead, remove the cashback in the Menu.') : setPaying('cash'))} disabled={!hasLiveLines(basket)}>
+          <button className="pay by-cash" onClick={() => (cashback > 0 ? say('error', 'This sale has cashback, so it is paid by card. To take cash instead, remove the cashback on the Dashboard.') : setPaying('cash'))} disabled={!hasLiveLines(basket)}>
             <span>Cash</span><small>{hasLiveLines(basket) ? formatPence(sums.totalPence) : '\u00a0'}</small>
           </button>
           {cardOn && (
@@ -679,25 +685,28 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
       )}
 
       {menu && (
-        <div className="overlay" role="dialog" aria-label="Menu">
-          <div className="tender approval">
-            <h2>Menu</h2>
-            <div className="reasons">
-              <button onClick={() => { setMenu(false); onRefund() }}>Refund (with a receipt)</button>
-              <button onClick={() => void refundNoReceipt()}>Refund the items in the basket (no receipt)</button>
-              <button onClick={() => { setMenu(false); onReceipts() }}>Receipts (reprint, gift receipt)</button>
-              <button onClick={() => void startFixing()}>Fix the selected product (name, price, VAT)</button>
-              <button onClick={() => void noSale()}>Open drawer (no sale)</button>
-              <button onClick={() => void cashMove('paid_out')}>Paid out{keyedPence(entry) ? `: ${formatPence(Number(entry))}` : ''}<small className="muted"> · cash from the drawer to pay for something</small></button>
-              <button onClick={() => void cashMove('cash_lift')}>Cash lift{keyedPence(entry) ? `: ${formatPence(Number(entry))}` : ''}<small className="muted"> · cash from the drawer to the safe</small></button>
-              {cardOn && <button onClick={setCashbackFromEntry}>{cashback > 0 ? `Remove the cashback (${formatPence(cashback)})` : `Cashback${keyedPence(entry) ? `: ${formatPence(Number(entry))}` : ''}`}{cashback === 0 && <small className="muted"> · cash handed over on a card sale</small>}</button>}
-              <button onClick={() => { setMenu(false); if (basket.lines.length > 0) say('error', 'Finish or void this sale before running a report.'); else onReports() }}>Reports (X and Z)</button>
-              {onLock && <button onClick={() => { setMenu(false); if (basket.lines.length > 0) say('error', 'Finish or void this sale before locking the till.'); else onLock() }}>Lock the till</button>}
-            </div>
-            <button onClick={() => { setMenu(false); onSetup() }}>Setup</button>
-            <button className="primary" onClick={() => setMenu(false)}>Close</button>
-          </div>
-        </div>
+        <Dashboard
+          dayId={dayId} tillName={tillName} who={who} seeFigures={seeFigures} waiting={waiting} parked={parked.length}
+          onClose={() => setMenu(false)} onSetup={() => { setMenu(false); onSetup() }}
+          groups={[
+            { name: 'Refunds and receipts', actions: [
+              { id: 'refund', title: 'Refund', hint: 'The customer has the receipt', onPress: () => { setMenu(false); onRefund() } },
+              { id: 'loose-refund', title: 'Refund, no receipt', hint: hasLiveLines(basket) ? `Refund the ${sums.itemCount} ${sums.itemCount === 1 ? 'item' : 'items'} in the basket: ${formatPence(sums.totalPence)}` : 'Scan the returned items first, then press this', onPress: () => void refundNoReceipt() },
+              { id: 'receipts', title: 'Receipts', hint: 'Print a copy or a gift receipt', onPress: () => { setMenu(false); onReceipts() } },
+            ] },
+            { name: 'Cash drawer', actions: [
+              { id: 'drawer', title: 'Open drawer', hint: 'No sale. Needs a manager', onPress: () => void noSale() },
+              { id: 'paid-out', title: `Paid out${typedPence ? `: ${formatPence(typedPence)}` : ''}`, hint: typedPence ? 'Cash from the drawer to pay for something' : 'Type the amount on the keypad first', onPress: () => void cashMove('paid_out') },
+              { id: 'cash-lift', title: `Cash lift${typedPence ? `: ${formatPence(typedPence)}` : ''}`, hint: typedPence ? 'Cash from the drawer to the safe' : 'Type the amount on the keypad first', onPress: () => void cashMove('cash_lift') },
+              ...(cardOn ? [{ id: 'cashback', title: cashback > 0 ? `Remove the cashback (${formatPence(cashback)})` : `Cashback${typedPence ? `: ${formatPence(typedPence)}` : ''}`, hint: cashback > 0 ? 'Take it off this sale' : typedPence ? 'Cash handed over on a card sale' : 'Scan the items, type the amount, then press this', onPress: setCashbackFromEntry }] : []),
+            ] },
+            { name: 'Day and till', actions: [
+              { id: 'reports', title: 'Reports', hint: 'X report (so far) and Z report (end of day)', onPress: () => { setMenu(false); if (basket.lines.length > 0) say('error', 'Finish or void this sale before running a report.'); else onReports() } },
+              { id: 'fix', title: 'Fix a product', hint: selected?.productId ? `Change the name, price or VAT of ${selected.name}` : 'Tap its line in the basket first', onPress: () => void startFixing() },
+              ...(onLock ? [{ id: 'lock', title: 'Lock the till', hint: 'Back to "Who is using the till?"', onPress: () => { setMenu(false); if (basket.lines.length > 0) say('error', 'Finish or void this sale before locking the till.'); else onLock() } }] : []),
+            ] },
+          ]}
+        />
       )}
     </div>
   )

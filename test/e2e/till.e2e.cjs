@@ -153,7 +153,7 @@ const setNet = async (online) => { server.offline = !online; await win.evaluate(
 const because = async (reason) => { await win.click(`.approval >> text="${reason}"`); await win.waitForSelector('.approval', { state: 'detached' }); await win.waitForTimeout(250) } // the log entry is written, then the screen changes
 const audits = (action) => [...server.rows.audit_log.values()].filter((a) => a.action === action)
 const pin = async (digits) => { await win.keyboard.type(digits); await win.keyboard.press('Enter') }
-const openSetup = async () => { await win.click('.topbar >> text=Menu'); await win.click('.approval >> text=Setup') }
+const openSetup = async () => { await win.click('.topbar >> text=Dashboard'); await win.click('[data-testid=dash-setup]') }
 const totalIs = (t) => win.waitForFunction((t) => document.querySelector('[data-testid=total]')?.textContent === t, t, { timeout: 10000 })
 const saved = () => win.waitForFunction(() => document.querySelector('.message')?.textContent.includes('Sale saved'))
 const alertText = async () => (await win.textContent('.tender [role=alert]')).trim()
@@ -350,11 +350,11 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   assert.equal(bobSale.staff_id, 'staff-2'); assert.deepEqual([...server.rows.sale_items.values()].filter((i) => i.sale_id === bobSale.id).map((i) => [i.unit_price, i.original_unit_price]), [[0.99, 1.49]]); step('the sale records who sold it and the original price; the log records who changed it, who allowed it and why')
 
   const before = jobs().length
-  await win.click('.topbar >> text=Menu'); await shot('menu'); await win.click('text=Open drawer (no sale)'); await win.click('.approval .tiles >> text=Amy'); await pin('1234'); await because('Giving change')
+  await win.click('.topbar >> text=Dashboard'); await shot('menu'); await win.click('[data-testid=dash-drawer]'); await win.click('.approval .tiles >> text=Amy'); await pin('1234'); await because('Giving change')
   await win.waitForSelector('text=Drawer opened. This has been logged.'); assert.deepEqual([...jobs()[before]], [0x1b, 0x40, ...KICK]); await waitingIs(0)
   assert.deepEqual(audits('no_sale').map((a) => [a.staff_id, a.approved_by, a.reason]), [['staff-2', 'staff-1', 'Giving change']]); step('open drawer with no sale: manager PIN, reason, drawer opens, logged')
 
-  await win.click('.topbar >> text=Menu'); await win.click('.approval >> text=Refund (with a receipt)')
+  await win.click('.topbar >> text=Dashboard'); await win.click('[data-testid=dash-refund]')
   await win.fill('[data-testid=refund-receipt]', '7'); await win.click('.tender button:has-text("Find")')
   await win.waitForSelector('text=Refund from receipt T2-000007'); await win.click('.stepper >> text="+"'); await win.click('.stepper >> text="+"')
   assert.equal(await win.textContent('[data-testid=refund-qty]'), '2 of 2'); await win.click('.stepper >> text="−"'); await shot('refund')
@@ -366,10 +366,10 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   assert.deepEqual([refund.sale_id, refund.receipt_no, refund.total, refund.vat_total, refund.method, refund.reason, refund.staff_id, refund.approved_by], [sale7.id, 'T2-R000001', 1.49, 0.25, 'cash', 'Faulty or damaged', 'staff-2', 'staff-1'])
   assert.deepEqual([...server.rows.refund_items.values()].map((i) => [i.refund_id, i.product_id, i.quantity, i.line_total, i.return_to_stock]), [[refund.id, 'a1', 1, 1.49, true]])
   assert.deepEqual(audits('refund').map((a) => [a.refund_id, a.sale_id, a.amount, a.approved_by]), [[refund.id, sale7.id, 1.49, 'staff-1']]); step('refund of 1 of 2 colas: manager PIN and reason, drawer opens, slip prints, database gets the refund with product and quantity, and it is logged')
-  await win.click('.topbar >> text=Menu'); await win.click('.approval >> text=Refund (with a receipt)'); await win.click('.results >> text=T2-000007')
+  await win.click('.topbar >> text=Dashboard'); await win.click('[data-testid=dash-refund]'); await win.click('.results >> text=T2-000007')
   await win.waitForSelector('text=/1 already refunded/'); assert.equal(await win.textContent('[data-testid=refund-qty]'), '0 of 1'); await win.click('text=Different receipt'); await win.click('.tender >> text=Close'); step('the same receipt again: only the 1 cola not yet refunded can be refunded')
 
-  await win.click('.topbar >> text=Menu'); await win.click('.approval >> text=Refund (with a receipt)'); await win.fill('[data-testid=refund-receipt]', '8'); await win.click('.tender button:has-text("Find")')
+  await win.click('.topbar >> text=Dashboard'); await win.click('[data-testid=dash-refund]'); await win.fill('[data-testid=refund-receipt]', '8'); await win.click('.tender button:has-text("Find")')
   await win.waitForSelector('text=Refund from receipt T2-000008'); await win.click('.stepper >> text=All'); const slips = jobs().length
   await win.click('text=Refund £21.00 to the card (on the card machine)'); await win.click('.approval .tiles >> text=Amy'); await pin('1234'); await because('Faulty or damaged')
   assert.equal(await win.textContent('[data-testid=card-amount]'), '£21.00'); assert.equal(server.rows.refunds.size, 1)
@@ -377,7 +377,7 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   assert.ok(!jobs()[slips].includes(KICK) && jobs()[slips].includes('Paid back to card')); await win.click('.done >> text=Done'); await waitingIs(0)
   assert.deepEqual([...server.rows.refunds.values()].map((r) => [r.method, r.total]), [['cash', 1.49], ['card', 21]]); step('card refund: manager allows it, cashier does it on the card machine and confirms; saved as a card refund, drawer stays shut')
 
-  await win.click('.topbar >> text=Menu'); await win.click('text=Lock the till'); await win.waitForSelector('text=Who is using the till?')
+  await win.click('.topbar >> text=Dashboard'); await win.click('[data-testid=dash-lock]'); await win.waitForSelector('text=Who is using the till?')
   await win.click('.tiles >> text=Amy'); await pin('1234'); await win.waitForSelector('.sell')
   await scan('5000112637922'); await win.keyboard.type('50'); await win.click('.actions >> text=Price'); await win.waitForSelector('text=Allowed by Amy'); await because('Damaged packaging')
   assert.equal(await total(), '£0.50'); await win.click('text=Void sale'); await because('Scanned by mistake'); step('lock the till; a manager signed in changes a price with a reason but no second PIN')
@@ -388,7 +388,7 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   const cashP = allPay.filter((x) => x.method === 'cash').reduce((t, x) => t + pence(x.amount), 0), cardP = allPay.filter((x) => x.method === 'card').reduce((t, x) => t + pence(x.amount), 0)
   const salesP = [...server.rows.sales.values()].reduce((t, x) => t + pence(x.total), 0), gbp = (n) => '£' + (n / 100).toFixed(2)
   assert.equal(salesP, cashP + cardP)
-  await win.click('.topbar >> text=Menu'); await win.click('text=Reports (X and Z)'); await win.click('.reasons >> text=X report')
+  await win.click('.topbar >> text=Dashboard'); await win.click('[data-testid=dash-reports]'); await win.click('.reasons >> text=X report')
   await win.waitForSelector('[data-testid=report]'); await win.waitForSelector('text=Report printed.')
   const xText = await win.textContent('[data-testid=report]')
   for (const part of ['X REPORT', 'Z number 1', `Sales (${server.rows.sales.size},`, gbp(salesP), gbp(cashP), gbp(cardP), 'Refunds (2)', '-£22.49', `Voided lines (${audits('void_line').length})`, `Voided sales (${audits('void_sale').length})`, 'Discounts and reductions (1)', 'Should be in the drawer', gbp(5000 + cashP - 149)]) assert.ok(xText.includes(part), 'X report is missing: ' + part)
@@ -436,14 +436,14 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   assert.deepEqual(audits('discount').map((a) => [a.amount, a.reason, a.approved_by, a.details.scope]), [[0.3, 'Reduced to clear', 'staff-1', 'line'], [11.99, 'Staff discount', 'staff-1', 'sale']]); step('split payment: £5 cash then the rest on card; one sale, two payments, discounts on the receipt and in the log')
 
   await scan('5000112637922'); await win.click('.actions >> text="Park"'); await totalIs('£0.00'); assert.equal(await win.textContent('[data-testid=parked]'), 'Parked (1)')
-  await win.click('.topbar >> text=Menu'); await win.click('text=Reports (X and Z)'); await win.click('.reasons >> text=Z report')
+  await win.click('.topbar >> text=Dashboard'); await win.click('[data-testid=dash-reports]'); await win.click('.reasons >> text=Z report')
   await win.waitForSelector('text=/1 parked sale is still waiting/'); await win.click('.tender >> text=Close'); step('park a sale: basket clears; the day cannot be closed while a sale is parked')
   await scan('12345678905'); await win.click('.pay.by-cash'); await win.click('.quick >> text=Exact'); await win.click('text=Next customer'); await saved()
   await win.click('[data-testid=parked]'); await shot('parked'); await win.click('.results >> text=COLA 500ML'); await totalIs('£1.49'); assert.equal(await win.textContent('[data-testid=parked]'), 'Parked')
   await win.click('.pay.by-cash'); await win.click('.quick >> text=Exact'); await win.click('text=Next customer'); await saved(); await waitingIs(0); assert.equal(server.rows.sales.size, 12); step('serve another customer, then bring the parked sale back and finish it')
 
   jobCount = jobs().length
-  await scan('444'); await win.click('.topbar >> text=Menu'); await win.click('text=Refund the items in the basket (no receipt)'); await because('Faulty or damaged')
+  await scan('444'); await win.click('.topbar >> text=Dashboard'); await win.click('[data-testid=dash-loose-refund]'); await because('Faulty or damaged')
   await totalIs('£0.00'); assert.equal(await message(), 'Refunded £0.99 in cash with no receipt. Slip T2-R000003.'); await waitingIs(0)
   const loose = [...server.rows.refunds.values()].find((r) => r.receipt_no === 'T2-R000003')
   assert.deepEqual([loose.sale_id, loose.method, loose.total, loose.approved_by], [null, 'cash', 0.99, 'staff-1']); assert.deepEqual([...server.rows.refund_items.values()].filter((i) => i.refund_id === loose.id).map((i) => [i.sale_item_id, i.product_id, i.quantity]), [[null, 'a5', 1]])
@@ -455,14 +455,14 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   await win.fill('[data-testid=product-price]', '1.89'); await win.click('.quick >> text=20% (most things)'); await shot('new-product'); await win.click('text=Save and sell it')
   await totalIs('£1.89'); await scan('8888'); await totalIs('£3.78'); assert.match((await lines())[0], /^2 Lemonade 2L £1\.89 each · VAT 20%/)
   assert.deepEqual(server.productWrites[0], { method: 'POST', name: 'Lemonade 2L', retail_price: 1.89, vat_code: '20', barcode: '8888', org_id: org }); step('unknown barcode: add it as a product with name, price and VAT; it sells at once and scans from then on')
-  await win.click('.topbar >> text=Menu'); await win.click('text=Fix the selected product (name, price, VAT)')
+  await win.click('.topbar >> text=Dashboard'); await win.click('[data-testid=dash-fix]')
   assert.equal(await win.inputValue('[data-testid=product-name]'), 'Lemonade 2L'); assert.equal(await win.inputValue('[data-testid=product-price]'), '1.89')
   await win.fill('[data-testid=product-price]', '1.50'); await win.click('text=Save the changes'); await totalIs('£3.00')
   assert.deepEqual(server.productWrites[1], { method: 'PATCH', name: 'Lemonade 2L', retail_price: 1.5, vat_code: '20', till_name: null }); step('fix a product: the new price is saved for the shop and the basket line updates')
   await win.click('.pay.by-cash'); await win.click('.quick >> text=Exact'); await win.waitForSelector('text=Receipt printed.'); jobCount = jobs().length
   await win.click('.done >> text=Gift receipt'); await win.waitForSelector('text=Gift receipt printed.'); await win.click('text=Next customer'); await saved()
   const gift = jobs()[jobCount].toString('latin1'); assert.ok(gift.includes('GIFT RECEIPT') && gift.includes('Lemonade 2L') && gift.includes('x 2') && !gift.includes('\x9c')); step('gift receipt straight after a sale: items, no prices')
-  await win.click('.topbar >> text=Menu'); await win.click('text=Receipts (reprint, gift receipt)'); await win.click('.results >> text=T2-000013')
+  await win.click('.topbar >> text=Dashboard'); await win.click('[data-testid=dash-receipts]'); await win.click('.results >> text=T2-000013')
   assert.ok((await win.textContent('[data-testid=receipt-text]')).includes('Lemonade 2L')); await shot('receipts')
   await win.click('text=Print a copy'); await win.waitForSelector('text=Copy printed.'); assert.ok(jobs()[jobCount + 1].includes('** COPY **') && jobs()[jobCount + 1].includes('Lemonade 2L'))
   await win.click('text=Back to the list'); await win.fill('[data-testid=receipt-number]', '1'); await win.click('.tender button:has-text("Find")')
@@ -548,17 +548,17 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   await win.click('text=Void sale'); await because('Scanned by mistake')
 
   // ----- v0.14.0: paid out, cash lift, cashback -----
-  await win.click('.topbar >> text=Menu'); await win.click('button:has-text("Paid out")'); assert.match(await message(), /Type the amount in pence on the keypad first/); step('paid out with no amount typed: asks for the amount')
+  await win.click('.topbar >> text=Dashboard'); await win.click('button:has-text("Paid out")'); assert.match(await message(), /Type the amount in pence on the keypad first/); step('paid out with no amount typed: asks for the amount')
   let moveJobs = jobs().length
-  await win.keyboard.type('1500'); await win.click('.topbar >> text=Menu'); await shot('menu-cash'); await win.click('button:has-text("Paid out: £15.00")'); await because('Window cleaner')
+  await win.keyboard.type('1500'); await win.click('.topbar >> text=Dashboard'); await shot('menu-cash'); await win.click('button:has-text("Paid out: £15.00")'); await because('Window cleaner')
   await win.waitForFunction(() => document.querySelector('.message')?.textContent.includes('Paid out: £15.00. This has been logged.'))
   for (let i = 0; i < 50 && jobs().length < moveJobs + 2; i++) await win.waitForTimeout(100)
   assert.deepEqual([...jobs()[moveJobs]], [0x1b, 0x40, ...KICK]); assert.ok(jobs()[moveJobs + 1].includes('PAID OUT') && jobs()[moveJobs + 1].includes('For: Window cleaner'))
-  await win.keyboard.type('2000'); await win.click('.topbar >> text=Menu'); await win.click('button:has-text("Cash lift: £20.00")'); await because('To the safe')
+  await win.keyboard.type('2000'); await win.click('.topbar >> text=Dashboard'); await win.click('button:has-text("Cash lift: £20.00")'); await because('To the safe')
   await win.waitForFunction(() => document.querySelector('.message')?.textContent.includes('Lifted to the safe: £20.00'))
   await waitingIs(0); assert.deepEqual([audits('paid_out'), audits('cash_lift')].map((a) => [a.length, a[0].amount, a[0].reason, a[0].approved_by]), [[1, 15, 'Window cleaner', 'staff-1'], [1, 20, 'To the safe', 'staff-1']]); step('paid out and cash lift: manager, reason, drawer opens, slip prints, logged')
 
-  await scan('5000112637922'); await win.keyboard.type('1000'); await win.click('.topbar >> text=Menu'); await win.click('button:has-text("Cashback: £10.00")')
+  await scan('5000112637922'); await win.keyboard.type('1000'); await win.click('.topbar >> text=Dashboard'); await win.click('button:has-text("Cashback: £10.00")')
   assert.match(await win.textContent('[data-testid=cashback]'), /cashback £10\.00.*Card takes £11\.49/); await shot('cashback')
   await win.click('.pay.by-cash'); assert.match(await message(), /This sale has cashback, so it is paid by card/)
   await win.click('.pay.by-card'); assert.equal(await win.textContent('[data-testid=card-amount]'), '£11.49'); await shot('cashback-card')
@@ -569,9 +569,9 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   const cbSale = [...server.rows.sales.values()].find((x) => x.receipt_no === 'T2-000015'), cbText = jobs()[moveJobs].toString('latin1')
   assert.deepEqual([...server.rows.payments.values()].filter((x) => x.sale_id === cbSale.id).map((x) => [x.method, x.amount]), [['card', 1.49]]); assert.equal(cbSale.total, 1.49); assert.equal(cbSale.cashbackPence, undefined)
   assert.deepEqual(audits('cashback').map((a) => [a.sale_id, a.amount]), [[cbSale.id, 10]]); assert.ok(jobs()[moveJobs].includes(KICK) && cbText.includes('Cashback') && cbText.includes('Taken on card') && cbText.includes('\x9c11.49'))
-  assert.equal(await win.locator('[data-testid=cashback]').count(), 0); step('cashback: card takes sale + cashback, cash refused, drawer opens, receipt shows it, the sale itself is unchanged, logged')
+  await win.waitForSelector('[data-testid=cashback]', { state: 'detached' }); step('cashback: card takes sale + cashback, cash refused, drawer opens, receipt shows it, the sale itself is unchanged, logged')
 
-  await win.click('.topbar >> text=Menu'); await win.click('text=Reports (X and Z)'); await win.click('text=X report')
+  await win.click('.topbar >> text=Dashboard'); await win.click('[data-testid=dash-reports]'); await win.click('text=X report')
   const xCash = await win.textContent('[data-testid=report]'); await shot('x-report-cash')
   assert.ok(/Paid out \(1\)\s+-£15\.00/.test(xCash) && /Lifted to the safe \(1\)\s+-£20\.00/.test(xCash) && /Cashback given \(1\)\s+-£10\.00/.test(xCash), xCash)
   await win.click('.report >> text=Back'); await win.click('.tender >> text=Close'); step('X report: paid out, lift and cashback are taken off what should be in the drawer')

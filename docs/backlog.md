@@ -8,6 +8,9 @@ order the first shop asks for it.
 
 - [x] Selling screen redesign: bright scheme, product buttons, compact keypad with Misc item, Cash and Card
       on the selling screen, Menu in the top bar (v0.10.0). Atakan expects to keep adjusting it.
+- [x] Dashboard in place of the Menu list: today's figures and grouped tiles (v0.15.0)
+- [ ] **Everything left before v1.0, in build order: `docs/finish-plan.md`**
+- [ ] Audit of 17 Dec 2026 and the ordered plan to v1.0: `docs/audit-and-next-steps.md`
 - [ ] Polish the payment, sign-in, Setup and report pages to match (they have the new colours, not a new layout).
 
 ## 2. At the counter
