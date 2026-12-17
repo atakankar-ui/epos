@@ -2,6 +2,9 @@
 
 Written 17 Dec 2026 against v0.14.0 (commit 20f9e3d), for Atakan and for the next Claude Code session.
 
+**Steps 3 to 5 below are replaced by `docs/finish-plan.md`**, which also covers connecting the real printer,
+cash drawer, scanner and customer display. The findings here still stand.
+
 ## What was checked, and how
 
 - Read in full: selling screen, till shell, sync, the local database, printer, updater, staff PINs, the database
