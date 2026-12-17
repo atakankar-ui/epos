@@ -23,6 +23,7 @@ import type { TillTools } from './Till'
 import { Dashboard } from './Dashboard'
 import { flushScan, idleScan, SCAN_IDLE_MS, scanKey, type Scan } from '../../../shared/scanner'
 import type { ScannerSettings } from '../../../shared/hardware'
+import { shouldIdleLock, type AutoLockMode } from '../../../shared/staff'
 import { customerView, type PayProgress } from '../../../shared/customerView'
 
 type Message = { kind: 'info' | 'error'; text: string }
@@ -94,6 +95,7 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
   const [scale, setScale] = useState<ScaleFormat>('off')
   const [cashback, setCashback] = useState(0) // pence to hand over on top of this card sale
   const [scanner, setScanner] = useState<ScannerSettings>({ stripPrefix: '', stripSuffix: '' })
+  const [autoLock, setAutoLock] = useState<AutoLockMode>('off')
   // The scan recogniser's memory, and what the keypad and search box held when a burst of keys began.
   const scanState = useRef(idleScan)
   const beforeBurst = useRef({ entry: '', query: '' })
@@ -142,7 +144,7 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
 
   useEffect(() => {
     void window.till.local.topProductIds(24).then(setTopIds)
-    void window.till.hardware.getConfig().then((c) => { setCardOn(c.card !== 'off'); setScanner(c.scanner) })
+    void window.till.hardware.getConfig().then((c) => { setCardOn(c.card !== 'off'); setScanner(c.scanner); setAutoLock(c.autoLock) })
     void window.till.local.getParked().then(setParked)
     void window.till.local.getScale().then(setScale)
   }, [])
@@ -287,6 +289,22 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
     window.addEventListener('keydown', onKey)
     return () => { window.removeEventListener('keydown', onKey); stopTimer() }
   }, [adding, ageAsk, blocked, discounting, enter, fixing, menu, packing, paying, press, scanned, scanner, showParked, unknown])
+
+  // Auto-lock when nothing has happened for a while. Never with items in the basket, while taking payment
+  // or with any other page open: only an idle, empty selling screen locks.
+  const lastActivity = useRef(Date.now())
+  const lockState = useRef({ basketLines: 0, paying: false, overlay: false })
+  lockState.current = { basketLines: sale.basket.lines.length, paying: !!paying, overlay: !!(blocked || menu || discounting || showParked || unknown || adding || fixing || packing || ageAsk) }
+  useEffect(() => {
+    if (!onLock || (autoLock !== 'idle_2' && autoLock !== 'idle_5')) return
+    const touch = () => { lastActivity.current = Date.now() }
+    touch()
+    for (const name of ['keydown', 'pointerdown', 'touchstart'] as const) window.addEventListener(name, touch, true)
+    const timer = setInterval(() => {
+      if (shouldIdleLock({ mode: autoLock, idleMs: Date.now() - lastActivity.current, ...lockState.current })) onLock()
+    }, 5000)
+    return () => { clearInterval(timer); for (const name of ['keydown', 'pointerdown', 'touchstart'] as const) window.removeEventListener(name, touch, true) }
+  }, [autoLock, onLock])
 
   // Keep the newest or selected line in view.
   useEffect(() => {
@@ -514,6 +532,7 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
     setProgress(null)
     setThanks(true)
     void window.till.local.topProductIds(24).then(setTopIds)
+    if (autoLock === 'after_sale') onLock?.() // back to "Who is using the till?" for the next customer
   }
 
   const entryText = needsPrice

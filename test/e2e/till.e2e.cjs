@@ -345,19 +345,26 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
 
   await openSetup()
   const addStaff = async (name, role, code) => { await win.fill('[data-testid=staff-name]', name); await win.selectOption('[data-testid=staff-role]', role); await win.fill('[data-testid=staff-pin]', code); await win.click('.add-staff >> text=Add'); await win.waitForSelector(`text=${name} was added.`) }
-  await addStaff('Amy', 'manager', '1234'); await addStaff('Bob', 'cashier', '5678')
+  await win.fill('[data-testid=staff-name]', 'Amy'); await win.selectOption('[data-testid=staff-role]', 'manager'); await win.fill('[data-testid=staff-pin]', '4321'); await win.click('.add-staff >> text=Add')
+  await win.waitForSelector("text=A manager's PIN is 6 digits."); assert.equal(server.staff.length, 0); step('a new manager PIN must be 6 digits: a 4-digit one is refused')
+  await addStaff('Amy', 'manager', '123456'); await addStaff('Bob', 'cashier', '5678')
   assert.deepEqual(server.staff.map((r) => [r.name, r.role, r.pin_hash.length, r.pin_salt.length]), [['Amy', 'manager', 64, 32], ['Bob', 'cashier', 64, 32]])
-  assert.ok(!JSON.stringify(server.staff).includes('1234') && !JSON.stringify(server.staff).includes('5678')); step('Setup: added a manager and a cashier; their PINs are stored scrambled, never as typed')
+  assert.ok(!JSON.stringify(server.staff).includes('123456') && !JSON.stringify(server.staff).includes('5678')); step('Setup: added a manager and a cashier; their PINs are stored scrambled, never as typed')
   await shot('staff')
   await win.click('text=Back to till'); await win.waitForSelector('text=Who is using the till?'); await shot('gate')
   await scan('5000112637922') // a scan on the lock page does nothing
+  await win.click('.topbar >> text=Setup'); await win.waitForSelector('text=A manager needs to allow this. Which manager?'); await win.click('.approval >> text=Cancel'); await win.waitForSelector('text=Who is using the till?'); assert.equal(audits('setup_opened').length, 0)
+  step('once the shop has a manager, Setup asks for a manager PIN, from the lock page too; cancelling opens nothing')
   await win.click('.tiles >> text=Bob'); await pin('0000'); await win.waitForSelector('text=Wrong PIN.')
   await pin('5678'); await win.waitForSelector('.sell'); assert.equal(await win.textContent('[data-testid=who]'), 'Bob'); assert.equal(await total(), '£0.00'); step('the till is now locked until someone signs in; wrong PIN refused; Bob signs in')
 
+  await win.click('.topbar >> text=Dashboard'); await win.click('[data-testid=dash-setup]'); await win.waitForSelector('text=Open Setup'); await win.click('.approval .tiles >> text=Amy'); await pin('000000'); await win.waitForSelector('text=Wrong PIN.')
+  assert.equal(await win.locator('text=Back to till').count(), 0); await pin('123456'); await win.waitForSelector('text=Back to till'); await win.click('text=Back to till'); await win.waitForSelector('.sell'); await waitingIs(0)
+  assert.deepEqual(audits('setup_opened').map((a) => [a.staff_id, a.approved_by]), [['staff-2', 'staff-1']]); step('a cashier cannot open Setup: it takes a manager PIN, and opening it is logged')
   await scan('5000112637922'); await win.keyboard.type('99'); await win.click('.actions >> text=Price')
   await win.waitForSelector('text=A manager needs to allow this. Which manager?'); assert.deepEqual(await win.locator('.approval .tiles button').allInnerTexts().then((t) => t.map((x) => x.split('\n')[0])), ['Amy'])
   await win.click('.approval .tiles >> text=Amy'); await pin('9999'); await win.waitForSelector('text=Wrong PIN.'); assert.equal(await total(), '£1.49')
-  await pin('1234'); await win.waitForSelector('text=Allowed by Amy'); await shot('approval'); await because('Reduced to clear')
+  await pin('123456'); await win.waitForSelector('text=Allowed by Amy'); await shot('approval'); await because('Reduced to clear')
   assert.equal(await total(), '£0.99'); assert.match((await lines())[0], /£0\.99 each \(was £1\.49\)/); step('price change by a cashier: needs a manager PIN and a reason; line shows the old price')
   await win.click('.pay.by-cash'); await win.click('.quick >> text=Exact'); await win.click('text=Next customer'); await saved(); await waitingIs(0)
   const over = audits('price_override')[0], bobSale = [...server.rows.sales.values()].find((x) => x.receipt_no === 'T2-000009')
@@ -365,7 +372,7 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   assert.equal(bobSale.staff_id, 'staff-2'); assert.deepEqual([...server.rows.sale_items.values()].filter((i) => i.sale_id === bobSale.id).map((i) => [i.unit_price, i.original_unit_price]), [[0.99, 1.49]]); step('the sale records who sold it and the original price; the log records who changed it, who allowed it and why')
 
   const before = jobs().length
-  await win.click('.topbar >> text=Dashboard'); await shot('menu'); await win.click('[data-testid=dash-drawer]'); await win.click('.approval .tiles >> text=Amy'); await pin('1234'); await because('Giving change')
+  await win.click('.topbar >> text=Dashboard'); await shot('menu'); await win.click('[data-testid=dash-drawer]'); await win.click('.approval .tiles >> text=Amy'); await pin('123456'); await because('Giving change')
   await win.waitForSelector('text=Drawer opened. This has been logged.'); assert.deepEqual([...jobs()[before]], [0x1b, 0x40, ...KICK]); await waitingIs(0)
   assert.deepEqual(audits('no_sale').map((a) => [a.staff_id, a.approved_by, a.reason]), [['staff-2', 'staff-1', 'Giving change']]); step('open drawer with no sale: manager PIN, reason, drawer opens, logged')
 
@@ -373,7 +380,7 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   await win.fill('[data-testid=refund-receipt]', '7'); await win.click('.tender button:has-text("Find")')
   await win.waitForSelector('text=Refund from receipt T2-000007'); await win.click('.stepper >> text="+"'); await win.click('.stepper >> text="+"')
   assert.equal(await win.textContent('[data-testid=refund-qty]'), '2 of 2'); await win.click('.stepper >> text="−"'); await shot('refund')
-  await win.click('text=Refund £1.49 in cash'); await win.click('.approval .tiles >> text=Amy'); await pin('1234'); await because('Faulty or damaged')
+  await win.click('text=Refund £1.49 in cash'); await win.click('.approval .tiles >> text=Amy'); await pin('123456'); await because('Faulty or damaged')
   await win.waitForSelector('text=Refund slip printed.'); assert.equal(await win.textContent('[data-testid=refund-total]'), '£1.49')
   const slip = jobs()[before + 2]; assert.deepEqual([...jobs()[before + 1]], [0x1b, 0x40, ...KICK]); for (const part of ['REFUND', 'Refund T2-R000001', 'For receipt T2-000007', 'COLA 500ML', '-\x9c1.49', 'Reason: Faulty or damaged']) assert.ok(slip.toString('latin1').includes(part), 'refund slip is missing: ' + part)
   await win.click('.done >> text=Done'); await waitingIs(0)
@@ -386,14 +393,14 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
 
   await win.click('.topbar >> text=Dashboard'); await win.click('[data-testid=dash-refund]'); await win.fill('[data-testid=refund-receipt]', '8'); await win.click('.tender button:has-text("Find")')
   await win.waitForSelector('text=Refund from receipt T2-000008'); await win.click('.stepper >> text=All'); const slips = jobs().length
-  await win.click('text=Refund £21.00 to the card (on the card machine)'); await win.click('.approval .tiles >> text=Amy'); await pin('1234'); await because('Faulty or damaged')
+  await win.click('text=Refund £21.00 to the card (on the card machine)'); await win.click('.approval .tiles >> text=Amy'); await pin('123456'); await because('Faulty or damaged')
   assert.equal(await win.textContent('[data-testid=card-amount]'), '£21.00'); assert.equal(server.rows.refunds.size, 1)
   await win.click('text=Yes, refunded'); await win.waitForSelector('text=Refunded to the card'); await win.waitForSelector('text=Refund slip printed.')
   assert.ok(!jobs()[slips].includes(KICK) && jobs()[slips].includes('Paid back to card')); await win.click('.done >> text=Done'); await waitingIs(0)
   assert.deepEqual([...server.rows.refunds.values()].map((r) => [r.method, r.total]), [['cash', 1.49], ['card', 21]]); step('card refund: manager allows it, cashier does it on the card machine and confirms; saved as a card refund, drawer stays shut')
 
   await win.click('.topbar >> text=Dashboard'); await win.click('[data-testid=dash-lock]'); await win.waitForSelector('text=Who is using the till?')
-  await win.click('.tiles >> text=Amy'); await pin('1234'); await win.waitForSelector('.sell')
+  await win.click('.tiles >> text=Amy'); await pin('123456'); await win.waitForSelector('.sell')
   await scan('5000112637922'); await win.keyboard.type('50'); await win.click('.actions >> text=Price'); await win.waitForSelector('text=Allowed by Amy'); await because('Damaged packaging')
   assert.equal(await total(), '£0.50'); await win.click('text=Void sale'); await because('Scanned by mistake'); step('lock the till; a manager signed in changes a price with a reason but no second PIN')
 
@@ -638,6 +645,12 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   step('equipment check: one step per screen, "No" shows what to try and lets them retry; the report lists every answer and setting, prints, and saves to the Desktop')
   await win.click('text=Back to till')
 
+  // ----- v0.20.0: auto-lock -----
+  await openSetup(); await win.selectOption('[data-testid=auto-lock]', 'after_sale'); await win.click('text=Back to till')
+  await scan('5000112637922'); await win.click('.pay.by-cash'); await win.click('.quick >> text=Exact'); await win.click('text=Next customer'); await win.waitForSelector('text=Who is using the till?')
+  await win.click('.tiles >> text=Amy'); await pin('123456'); await win.waitForSelector('.sell'); assert.match(await message(), /Ready for the next customer/); step('auto-lock after every sale: Next customer goes back to "Who is using the till?"')
+  await openSetup(); await win.selectOption('[data-testid=auto-lock]', 'off'); await win.click('text=Back to till'); await waitingIs(0)
+
   // ----- v0.20.0: the customer display on a second screen -----
   await openSetup(); await win.waitForSelector('[data-testid=display-kind]')
   const [cust] = await Promise.all([app.waitForEvent('window'), win.selectOption('[data-testid=display-kind]', 'screen')])
@@ -663,9 +676,9 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   fs.rmSync(printJobs, { recursive: true, force: true }) // the printer "breaks"
   await scan('5000112637922'); await win.click('.pay.by-cash'); await win.click('.quick >> text=Exact')
   await win.waitForSelector('text=/The sale is saved, but the printer did not respond/'); await shot('printer-failed')
-  await win.click('text=Next customer'); await saved(); assert.match(await message(), /Receipt T2-000017/); await waitingIs(0)
-  assert.equal([...server.rows.sales.values()].find((x) => x.receipt_no === 'T2-000017').day_session_id, [...server.rows.day_sessions.values()][1].id)
-  assert.equal(server.rows.sales.size, 17); step('printer broken: the sale is still saved and sent, and the cashier is told the receipt did not print')
+  await win.click('text=Next customer'); await saved(); assert.match(await message(), /Receipt T2-000018/); await waitingIs(0)
+  assert.equal([...server.rows.sales.values()].find((x) => x.receipt_no === 'T2-000018').day_session_id, [...server.rows.day_sessions.values()][1].id)
+  assert.equal(server.rows.sales.size, 18); step('printer broken: the sale is still saved and sent, and the cashier is told the receipt did not print')
   await openSetup()
 
   // ----- disconnect -----

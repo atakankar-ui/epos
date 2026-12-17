@@ -2,7 +2,7 @@
 // copy on each PC so PINs can be checked with no internet. Only a Buyer login can change them.
 import { supabase } from './supabase'
 import type { Binding } from '../../../shared/local'
-import { hashPin, newSalt, toStaff, validPin, type Staff, type StaffRow } from '../../../shared/staff'
+import { hashPin, newSalt, pinRule, toStaff, validNewPin, type Staff, type StaffRow } from '../../../shared/staff'
 
 function plain(error: { message: string }): Error {
   return new Error(/row-level security|permission/i.test(error.message)
@@ -20,7 +20,7 @@ export async function pullStaff(binding: Binding): Promise<Staff[]> {
 
 export async function addStaff(binding: Binding, name: string, role: Staff['role'], pin: string): Promise<void> {
   if (!name.trim()) throw new Error('Type a name.')
-  if (!validPin(pin)) throw new Error('A PIN is 4 to 6 digits.')
+  if (!validNewPin(pin, role)) throw new Error(pinRule(role))
   const salt = newSalt()
   const { data, error } = await supabase.from('staff')
     .insert({ org_id: binding.orgId, name: name.trim(), role, pin_salt: salt, pin_hash: await hashPin(pin, salt) }).select('id')
@@ -28,8 +28,8 @@ export async function addStaff(binding: Binding, name: string, role: Staff['role
   if (!data?.length) throw new Error('Nothing was saved. Only a Buyer login can add staff.')
 }
 
-export async function changePin(staffId: string, pin: string): Promise<void> {
-  if (!validPin(pin)) throw new Error('A PIN is 4 to 6 digits.')
+export async function changePin(staffId: string, pin: string, role: Staff['role']): Promise<void> {
+  if (!validNewPin(pin, role)) throw new Error(pinRule(role))
   const salt = newSalt()
   const { data, error } = await supabase.from('staff')
     .update({ pin_salt: salt, pin_hash: await hashPin(pin, salt), updated_at: new Date().toISOString() }).eq('id', staffId).select('id')

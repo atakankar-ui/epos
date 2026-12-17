@@ -17,7 +17,7 @@ import { buildIndex, type ProductIndex } from '../../../shared/products'
 import { buildSale, type Tender } from '../../../shared/sale'
 import { buildLooseRefund } from '../../../shared/refund'
 import { auditRow, type AuditAction } from '../../../shared/audit'
-import { activeStaff, type Staff } from '../../../shared/staff'
+import { activeStaff, managers, type Staff } from '../../../shared/staff'
 import type { Basket } from '../../../shared/basket'
 import type { Binding } from '../../../shared/local'
 import { Selling } from './Selling'
@@ -160,6 +160,25 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
     },
   }), [binding, current, staff, sync])
 
+  // Setup can change the printer, switch cards off, add managers and disconnect the till, so once the
+  // shop has a manager, opening it needs a manager's PIN and is written to the log first.
+  const [notice, setNotice] = useState<string | null>(null)
+  const openSetup = useCallback(async (forCheck = false) => {
+    setNotice(null)
+    if (managers(staff).length > 0) {
+      const answer = await tools.ask({ title: 'Open Setup', manager: true, reasons: [] })
+      if (!answer) return
+      try {
+        await tools.log({ action: 'setup_opened', reason: null, approvedBy: answer.approvedBy })
+      } catch (err) {
+        return setNotice(`Setup was not opened: it could not be written to the log (${(err as Error).message}).`)
+      }
+    }
+    setMenu(false)
+    setStartCheck(forCheck)
+    setSetup(true)
+  }, [staff, tools])
+
   // Save the sale on this PC first. Only then is it "done"; sending happens after.
   const completeSale = useCallback(async (basket: Basket, tender: Tender | Tender[], saleId?: string, cashbackPence = 0) => {
     const draft = buildSale({
@@ -243,21 +262,22 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
         <span className={`link ${status.link}`} data-testid="link"><i />{linkText}</span>
         {selling
           ? <button className="small-btn" onClick={() => setMenu(true)}>Dashboard</button>
-          : <button className="small-btn" onClick={() => setSetup(true)}>Setup</button>}
+          : <button className="small-btn" onClick={() => void openSetup()}>Setup</button>}
       </header>
 
+      {notice && <p className="error top-notice" role="alert">{notice}</p>}
       {!index ? (
         <main className="centre muted"><p className="big">Opening…</p></main>
       ) : locked ? (
         <StaffGate staff={staff} onSignedIn={setCurrent} />
       ) : !day ? (
-        <StartDay tools={tools} onStarted={(d) => { setDay(d); setStatus((s) => ({ ...s, waiting: s.waiting + 1 })); void sync() }} onReports={() => setReporting(true)} update={update} equipmentChecked={equipmentChecked} onEquipment={() => { setStartCheck(true); setSetup(true) }} />
+        <StartDay tools={tools} onStarted={(d) => { setDay(d); setStatus((s) => ({ ...s, waiting: s.waiting + 1 })); void sync() }} onReports={() => setReporting(true)} update={update} equipmentChecked={equipmentChecked} onEquipment={() => void openSetup(true)} />
       ) : (
         <Selling
           index={index} offers={offers} buttons={buttons} packs={packs} onSavePack={savePack} tillName={binding.tillName} onPay={completeSale} onLooseRefund={looseRefund} onSaveProduct={saveProduct} onReceipts={() => setReceipts(true)} online={status.link === 'online'} tillId={binding.tillId}
           tools={tools} blocked={!!asking || refunding || reporting || receipts}
           onRefund={() => setRefunding(true)} onReports={() => setReporting(true)}
-          onSetup={() => setSetup(true)} dayId={day.id} who={current?.name ?? null} seeFigures={!current || current.role === 'manager'} waiting={status.waiting} menu={menu} setMenu={setMenu} onLock={current ? () => setCurrent(null) : undefined}
+          onSetup={() => void openSetup()} dayId={day.id} who={current?.name ?? null} seeFigures={!current || current.role === 'manager'} waiting={status.waiting} menu={menu} setMenu={setMenu} onLock={current ? () => setCurrent(null) : undefined}
         />
       )}
 

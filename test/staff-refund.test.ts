@@ -147,3 +147,40 @@ describe('refunds and audit in the till\'s own storage', () => {
     expect(db.getStaff()).toEqual(staff)
   })
 })
+
+describe('v0.20.0: PINs and auto-lock', () => {
+  it('a new manager PIN must be 6 digits; a cashier may still have 4', async () => {
+    const { validNewPin, pinRule } = await import('../src/shared/staff')
+    expect(validNewPin('1234', 'manager')).toBe(false)
+    expect(validNewPin('12345', 'manager')).toBe(false)
+    expect(validNewPin('123456', 'manager')).toBe(true)
+    expect(validNewPin('1234567', 'manager')).toBe(false)
+    expect(validNewPin('1234', 'cashier')).toBe(true)
+    expect(validNewPin('12a4', 'cashier')).toBe(false)
+    expect(pinRule('manager')).toBe("A manager's PIN is 6 digits.")
+  })
+
+  it('a manager PIN set before v0.20.0 (4 digits) still signs in', async () => {
+    const { hashPin, checkPin } = await import('../src/shared/staff')
+    const old = { id: 'm', name: 'Amy', role: 'manager' as const, pinSalt: 'aa', pinHash: await hashPin('1234', 'aa'), active: true }
+    expect(await checkPin(old, '1234')).toBe(true)
+    expect(await checkPin(old, '123456')).toBe(false)
+  })
+
+  it('idle auto-lock: only an empty, idle selling screen locks', async () => {
+    const { shouldIdleLock, idleLockMs } = await import('../src/shared/staff')
+    const idle = { basketLines: 0, paying: false, overlay: false }
+    expect(idleLockMs('idle_2')).toBe(120000)
+    expect(idleLockMs('off')).toBeNull()
+    expect(idleLockMs('after_sale')).toBeNull()
+    expect(shouldIdleLock({ mode: 'idle_2', idleMs: 119000, ...idle })).toBe(false)
+    expect(shouldIdleLock({ mode: 'idle_2', idleMs: 120000, ...idle })).toBe(true)
+    expect(shouldIdleLock({ mode: 'idle_5', idleMs: 120000, ...idle })).toBe(false)
+    expect(shouldIdleLock({ mode: 'idle_5', idleMs: 300000, ...idle })).toBe(true)
+    expect(shouldIdleLock({ mode: 'off', idleMs: 9e9, ...idle })).toBe(false)
+    expect(shouldIdleLock({ mode: 'after_sale', idleMs: 9e9, ...idle })).toBe(false)
+    expect(shouldIdleLock({ mode: 'idle_2', idleMs: 9e9, ...idle, basketLines: 1 })).toBe(false) // a sale is in progress
+    expect(shouldIdleLock({ mode: 'idle_2', idleMs: 9e9, ...idle, paying: true })).toBe(false)
+    expect(shouldIdleLock({ mode: 'idle_2', idleMs: 9e9, ...idle, overlay: true })).toBe(false)
+  })
+})

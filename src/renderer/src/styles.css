@@ -327,3 +327,4 @@ input:focus-visible, button:focus-visible, select:focus-visible, textarea:focus-
 .check .paper { max-height: 300px; overflow-y: auto; }
 .check-card { border: 2px solid var(--brand); }
 .gate-note { background: #fffbeb; border-color: #fcd34d; color: #92400e; font-size: 0.9rem; min-height: 48px; }
+.top-notice { margin: 8px 10px 0; }

@@ -7,7 +7,7 @@ import type { SyncStatus } from '../lib/sync'
 import type { Binding } from '../../../shared/local'
 import { SignInForm } from './SignIn'
 import { signOutQuietly } from './Till'
-import { CardMachineCard, DrawerCard, PrinterCard, ReceiptDetailsCard } from './Hardware'
+import { CardMachineCard, DrawerCard, LockCard, PrinterCard, ReceiptDetailsCard } from './Hardware'
 import { DisplayCard, ScannerCard } from './Equipment'
 import { EquipmentCheckCard } from './EquipmentCheck'
 import { StaffCard } from './StaffCard'
@@ -148,6 +148,7 @@ export function Setup(props: {
       )}
 
       <StaffCard binding={binding} staff={props.staff} online={status.link === 'online'} onChanged={() => props.onSync()} />
+      <LockCard hasStaff={props.staff.some((s) => s.active && s.pinHash)} />
       <ButtonsCard binding={binding} buttons={props.buttons} index={props.index} online={status.link === 'online'} onChanged={() => props.onSync()} />
       <AgeCard binding={binding} index={props.index} online={status.link === 'online'} onChanged={() => props.onSync()} />
       <OffersCard binding={binding} offers={props.offers} index={props.index} online={status.link === 'online'} onChanged={() => props.onSync()} />

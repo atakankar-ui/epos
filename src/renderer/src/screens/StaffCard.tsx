@@ -31,7 +31,7 @@ export function StaffCard({ binding, staff, online, onChanged }: { binding: Bind
       <p className="muted">
         {people.length === 0
           ? 'No staff yet, so the till opens without a PIN and manager-only actions (refunds, price changes, opening the drawer) are switched off. Add a manager first.'
-          : 'Everyone signs in to the till with their own PIN. Managers can allow refunds, price changes and opening the drawer.'}
+          : 'Everyone signs in to the till with their own PIN. Managers can allow refunds, price changes and opening the drawer, and only a manager can open Setup. A new manager PIN must be 6 digits.'}
       </p>
       <ul className="staff">
         {people.map((s) => (
@@ -39,8 +39,8 @@ export function StaffCard({ binding, staff, online, onChanged }: { binding: Bind
             <span className="name">{s.name}<small>{s.role === 'manager' ? 'Manager' : 'Cashier'}</small></span>
             {editing === s.id ? (
               <span className="row3">
-                <input placeholder="New PIN" inputMode="numeric" type="password" maxLength={6} value={newPin} onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))} />
-                <button onClick={() => void run(() => changePin(s.id, newPin), `${s.name}'s PIN was changed.`).then(() => { setEditing(null); setNewPin('') })} disabled={busy}>Save</button>
+                <input placeholder={s.role === 'manager' ? 'New PIN (6 digits)' : 'New PIN (4 to 6 digits)'} inputMode="numeric" type="password" maxLength={6} value={newPin} onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))} />
+                <button onClick={() => void run(() => changePin(s.id, newPin, s.role), `${s.name}'s PIN was changed.`).then(() => { setEditing(null); setNewPin('') })} disabled={busy}>Save</button>
                 <button onClick={() => { setEditing(null); setNewPin('') }}>Cancel</button>
               </span>
             ) : (
@@ -60,7 +60,7 @@ export function StaffCard({ binding, staff, online, onChanged }: { binding: Bind
             <option value="manager">Manager</option>
           </select>
         </label>
-        <label>PIN (4 to 6 digits)<input data-testid="staff-pin" inputMode="numeric" type="password" maxLength={6} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} /></label>
+        <label>{role === 'manager' ? 'PIN (6 digits)' : 'PIN (4 to 6 digits)'}<input data-testid="staff-pin" inputMode="numeric" type="password" maxLength={6} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} /></label>
         <button className="primary" disabled={busy || !online}
           onClick={() => void run(() => addStaff(binding, name, role, pin), `${name.trim()} was added.`).then(() => { setName(''); setPin('') })}>Add</button>
       </div>

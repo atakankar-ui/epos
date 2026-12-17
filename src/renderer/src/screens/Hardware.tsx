@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { saveShopDetails } from '../lib/shopDetails'
 import { BAUDS, defaultHardware, type HardwareConfig, type PortInfo, type PrintResult } from '../../../shared/hardware'
 import { CODEPAGES, type Codepage } from '../../../shared/escpos'
+import { AUTO_LOCK_WORDS, type AutoLockMode } from '../../../shared/staff'
 import type { Binding } from '../../../shared/local'
 import type { ShopDetails } from '../../../shared/receipt'
 
@@ -257,6 +258,25 @@ export function CardMachineCard() {
           <option value="off">No card payments on this till</option>
         </select>
         <small className="muted">The cashier types the amount into the card machine and confirms on the till that it was approved. At the end of the day the Z report compares the till's card total with the card machine's.</small>
+      </label>
+    </section>
+  )
+}
+
+export function LockCard({ hasStaff }: { hasStaff: boolean }) {
+  const [config, change] = useHardware()
+  return (
+    <section className="card wide">
+      <h2>Locking the till</h2>
+      <label>
+        Lock the till by itself
+        <select data-testid="auto-lock" value={config.autoLock} onChange={(e) => change({ autoLock: e.target.value as AutoLockMode })}>
+          {(Object.keys(AUTO_LOCK_WORDS) as AutoLockMode[]).map((mode) => <option key={mode} value={mode}>{AUTO_LOCK_WORDS[mode]}</option>)}
+        </select>
+        <small className="muted">
+          A locked till shows "Who is using the till?" and needs a PIN. It never locks with items in the basket or while taking payment.
+          {!hasStaff && ' This does nothing until staff have been added above: with no staff the till has no PINs.'}
+        </small>
       </label>
     </section>
   )
