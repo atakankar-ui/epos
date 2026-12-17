@@ -647,6 +647,18 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   step('equipment check: one step per screen, "No" shows what to try and lets them retry; the report lists every answer and setting, prints, and saves to the Desktop')
   await win.click('text=Back to till')
 
+  // ----- v0.20.0: VAT honesty -----
+  await scan('444'); await win.click('.pay.by-cash'); await win.click('.quick >> text=Exact'); await win.waitForSelector('text=Receipt printed.'); await win.click('text=Next customer'); await saved(); await waitingIs(0)
+  const tinSale = [...server.rows.sales.values()].find((x) => x.receipt_no === 'T2-000016'); assert.equal(tinSale.noVat, undefined); assert.equal(tinSale.vat_total, 0)
+  await win.click('.topbar >> text=Dashboard'); await win.waitForSelector('[data-testid=dash-novat]'); assert.match(await win.textContent('[data-testid=dash-novat]'), /Sold today with no VAT rate5sold at 0% VAT \(£4\.49\)/); await shot('dash-novat')
+  await win.click('[data-testid=dash-reports]'); await win.click('.reasons >> text=X report'); await win.waitForSelector('[data-testid=report]'); assert.match(await win.textContent('[data-testid=report]'), /Items with no VAT rate: 5\s+\(£4\.49\)/)
+  await win.click('.report >> text=Back'); await win.click('.tender >> text=Close'); step('a VAT-registered shop: the Dashboard and the X report count what was sold with no VAT rate (still sold at 0%, and not sent as anything else)')
+  await openSetup(); await win.waitForSelector('[data-testid=novat-list] >> text=Mystery Tin'); assert.deepEqual((await win.locator('[data-testid=novat-list] .name').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ')), ['Filler product 100 2 sold today', 'Filler product 200 2 sold today', 'Mystery Tin 1 sold today']); await shot('novat-setup')
+  await win.click('[data-testid=novat-list] li:has-text("Mystery Tin") >> text="20%"'); await win.waitForSelector('[data-testid=novat-note] >> text=/Mystery Tin is now 20% VAT/')
+  assert.deepEqual(server.productWrites[server.productWrites.length - 1], { method: 'PATCH', vat_code: '20' }); await win.waitForSelector('[data-testid=novat-list] >> text=Mystery Tin', { state: 'detached' }); assert.equal(await win.locator('[data-testid=novat-list] li').count(), 2)
+  await win.click('text=Back to till'); await scan('444'); await totalIs('£0.99'); assert.match((await lines())[0], /Mystery Tin £0\.99 each · VAT 20%/); await win.click('text=Void sale'); await because('Scanned by mistake')
+  step('Setup lists them, most sold first; one tap sets the rate (and only the rate) for the whole shop, and the next scan uses it')
+
   // ----- v0.20.0: backup -----
   await openSetup(); await win.waitForSelector('[data-testid=backup-last]'); assert.match(await win.textContent('[data-testid=backup-copy]'), /No second copy/)
   await win.click('[data-testid=backup-now]'); await win.waitForSelector('[data-testid=backup-note] >> text=Backed up.')
@@ -685,9 +697,9 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   fs.rmSync(printJobs, { recursive: true, force: true }) // the printer "breaks"
   await scan('5000112637922'); await win.click('.pay.by-cash'); await win.click('.quick >> text=Exact')
   await win.waitForSelector('text=/The sale is saved, but the printer did not respond/'); await shot('printer-failed')
-  await win.click('text=Next customer'); await saved(); assert.match(await message(), /Receipt T2-000018/); await waitingIs(0)
-  assert.equal([...server.rows.sales.values()].find((x) => x.receipt_no === 'T2-000018').day_session_id, [...server.rows.day_sessions.values()][1].id)
-  assert.equal(server.rows.sales.size, 18); step('printer broken: the sale is still saved and sent, and the cashier is told the receipt did not print')
+  await win.click('text=Next customer'); await saved(); assert.match(await message(), /Receipt T2-000019/); await waitingIs(0)
+  assert.equal([...server.rows.sales.values()].find((x) => x.receipt_no === 'T2-000019').day_session_id, [...server.rows.day_sessions.values()][1].id)
+  assert.equal(server.rows.sales.size, 19); step('printer broken: the sale is still saved and sent, and the cashier is told the receipt did not print')
   await openSetup()
 
   // ----- disconnect -----

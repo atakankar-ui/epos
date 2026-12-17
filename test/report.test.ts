@@ -101,6 +101,7 @@ describe('X and Z report figures', () => {
       '  0% on £1.70 net                    £0.00',
       '  VAT in refunds                    -£0.25',
       'VAT after refunds                    £1.83',
+      'Items with no VAT rate: 1          (£0.50)',
       '------------------------------------------',
       'Voided lines (1)                     £1.20',
       'Voided sales (1)                     £8.99',
@@ -172,5 +173,46 @@ describe('trading days in the till\'s own storage', () => {
     expect(rest.some((x) => x.kind === 'day_open')).toBe(false)
     expect(rest[rest.length - 1]).toMatchObject({ kind: 'day_close', record: { id: 'day-1', closed_at: '2026-11-24T18:00:00.000Z', counted_cash: null } })
     expect(db.pendingSales(10).every((s) => s.record.sale.day_session_id === 'day-1')).toBe(true)
+  })
+})
+
+describe('v0.20.0: VAT honesty', () => {
+  const tin: Product = { id: 'p7', name: 'Mystery Tin', barcode: '444', pricePence: 99, vatRate: null }
+
+  it('counts what was sold with no VAT rate: products with none, and typed-price items; voided lines do not count', () => {
+    const day = db.openDay({ id: 'day-1', openedBy: null, floatPence: 0, at: at('08:00').toISOString() })
+    let b = setQty(addProduct(emptyBasket, tin, 'a').basket, 'a', 3) // 3 tins, no rate: £2.97
+    b = addProduct(b, cola, 'b').basket // has a rate
+    b = addMiscItem(b, 250, 'c') // typed price: no rate
+    b = voidLine(addProduct(b, { ...tin, id: 'p8' }, 'd').basket, 'd') // voided
+    const draft = buildSale({ basket: b, orgId: 'org', tillId: 'till', soldAt: at('09:00'), tender: { method: 'cash', tenderedPence: 5000 }, newId })
+    expect(draft.noVat).toHaveLength(2)
+    const record = db.saveSale(draft)
+    expect(db.getSale(record.sale.id)?.noVat).toEqual(draft.noVat) // kept on the till
+    expect(Object.keys(record.sale)).not.toContain('noVat') // and never part of the row sent to the database
+    for (const item of record.items) expect(Object.keys(item)).not.toContain('noVatRate')
+    const report = buildReport({ kind: 'X', tillName: 'Till 1', ...db.dayData(day.id), at: at('10:00') })
+    expect(report.noVat).toEqual({ count: 4, pence: 297 + 250 })
+    expect(report.version).toBe(1)
+    const text = toText(reportLines(report, shop, 'UTC'), 42)
+    expect(text).toContain('Items with no VAT rate: 4          (£5.47)')
+  })
+
+  it('a shop with no VAT number prints no VAT lines at all, on reports', () => {
+    const day = db.openDay({ id: 'day-1', openedBy: null, floatPence: 0, at: at('08:00').toISOString() })
+    db.saveSale(buildSale({ basket: addProduct(emptyBasket, cola, 'a').basket, orgId: 'org', tillId: 'till', soldAt: at('09:00'), tender: { method: 'cash', tenderedPence: 149 }, newId }))
+    const report = buildReport({ kind: 'Z', tillName: 'Till 1', ...db.dayData(day.id), at: at('18:00') })
+    const plain = toText(reportLines(report, { ...shop, vatNumber: '  ' }, 'UTC'), 42)
+    expect(plain).not.toMatch(/VAT/)
+    expect(plain).toContain('Sales less refunds')
+    expect(plain).toContain('Should be in the drawer')
+    expect(toText(reportLines(report, shop, 'UTC'), 42)).toMatch(/VAT on sales[\s\S]*VAT after refunds/)
+    expect(report.vat).toHaveLength(1) // the saved figures are the same either way: only the printout differs
+  })
+
+  it('a Z report saved before v0.20.0 (no count) still prints', () => {
+    const day = db.openDay({ id: 'day-1', openedBy: null, floatPence: 0, at: at('08:00').toISOString() })
+    const { noVat: _none, ...old } = buildReport({ kind: 'Z', tillName: 'Till 1', ...db.dayData(day.id), at: at('18:00') })
+    expect(toText(reportLines(old, shop, 'UTC'), 42)).not.toContain('Items with no VAT rate')
   })
 })

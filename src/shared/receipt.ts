@@ -15,6 +15,10 @@ export type ShopDetails = {
 
 const pence = (pounds: number | null | undefined): number => Math.round((pounds ?? 0) * 100)
 
+// The shop says it is VAT registered by having a VAT number in "What the receipt says". With none,
+// receipts and X and Z reports print no VAT lines at all (no database setting is needed for this).
+export const vatRegistered = (shop: Pick<ShopDetails, 'vatNumber'>): boolean => !!shop.vatNumber?.trim()
+
 function qty(n: number): string {
   return Number.isInteger(n) ? String(n) : n.toFixed(3)
 }
@@ -92,11 +96,14 @@ export function buildReceipt(input: {
   }
   lines.push({ kind: 'blank' })
 
-  text('VAT included in the total:')
-  for (const [rate, sums] of [...byRate.entries()].sort((a, b) => b[0] - a[0])) {
-    lines.push({ kind: 'pair', left: `${formatRate(rate)} on ${formatPence(sums.gross - sums.vat)} net`, right: formatPence(sums.vat) })
-  }
-  lines.push({ kind: 'pair', left: 'Total VAT', right: formatPence(pence(record.sale.vat_total)) })
+  // A shop with no VAT number is not VAT registered: its receipts must not show VAT at all.
+  if (vatRegistered(shop)) {
+    text('VAT included in the total:')
+    for (const [rate, sums] of [...byRate.entries()].sort((a, b) => b[0] - a[0])) {
+      lines.push({ kind: 'pair', left: `${formatRate(rate)} on ${formatPence(sums.gross - sums.vat)} net`, right: formatPence(sums.vat) })
+    }
+    lines.push({ kind: 'pair', left: 'Total VAT', right: formatPence(pence(record.sale.vat_total)) })
+  } else lines.pop() // the blank line that would have come before the VAT block
 
   if (shop.footer?.trim()) {
     lines.push({ kind: 'blank' })
@@ -128,7 +135,7 @@ export function buildRefundReceipt(input: { record: RefundRecord; shop: ShopDeta
   lines.push({ kind: 'rule' })
   lines.push({ kind: 'pair', left: 'REFUNDED', right: formatPence(pence(record.refund.total)), bold: true, big: true })
   lines.push({ kind: 'pair', left: record.refund.method === 'cash' ? 'Paid back in cash' : 'Paid back to card', right: formatPence(pence(record.refund.total)) })
-  lines.push({ kind: 'pair', left: 'VAT in this refund', right: formatPence(pence(record.refund.vat_total)) })
+  if (vatRegistered(shop)) lines.push({ kind: 'pair', left: 'VAT in this refund', right: formatPence(pence(record.refund.vat_total)) })
   text(`Reason: ${record.refund.reason}`)
   return lines
 }

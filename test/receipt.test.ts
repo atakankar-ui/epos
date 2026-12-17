@@ -75,6 +75,9 @@ describe('receipt wording', () => {
   it('works with no address, VAT number or footer', () => {
     const bare = toText(buildReceipt({ record: record({ method: 'cash', tenderedPence: 2597 }), shop: { name: 'Shop', address: null, vatNumber: null, footer: null }, tillName: 'Till 1', timeZone: 'UTC' }), 48)
     expect(bare).not.toContain('VAT No.')
+    expect(bare).not.toMatch(/VAT/) // not VAT registered: no VAT lines at all
+    expect(bare).toContain('TOTAL')
+    expect(bare.split('\n').at(-1)).not.toBe('') // and no stray blank line left at the end
     expect(bare.split('\n')[1]).toBe('')
   })
 })

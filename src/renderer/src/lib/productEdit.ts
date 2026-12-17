@@ -54,6 +54,16 @@ export async function markAge(binding: Binding, productIds: string[], minAge: nu
   return changed
 }
 
+// Set only the VAT rate of a product, leaving its name, price and everything else exactly as they are.
+// (fixProduct would also rewrite the name from the till's short name, which a one-tap VAT fix must not do.)
+export async function setVat(binding: Binding, productId: string, vatRate: 0 | 0.05 | 0.2): Promise<number> {
+  await checkShop(binding)
+  const { data, error } = await supabase.from('products').update({ vat_code: VAT_CODE[String(vatRate)] }).eq('id', productId).eq('org_id', binding.orgId).select('id')
+  if (error) throw plain(error.message)
+  if (!data?.length) throw new Error('Nothing was saved. The product may have been removed.')
+  return vatRate
+}
+
 export async function fixProduct(binding: Binding, productId: string, input: ProductInput): Promise<Product> {
   // The till shows the "till name" when there is one, so a corrected name is written there too.
   const row = { ...fields(input), till_name: null }

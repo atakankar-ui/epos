@@ -8,7 +8,7 @@ import type { Binding } from '../../../shared/local'
 import { SignInForm } from './SignIn'
 import { signOutQuietly } from './Till'
 import { CardMachineCard, DrawerCard, LockCard, PrinterCard, ReceiptDetailsCard } from './Hardware'
-import { DisplayCard, ScannerCard } from './Equipment'
+import { DisplayCard, NoVatCard, ScannerCard } from './Equipment'
 import { EquipmentCheckCard } from './EquipmentCheck'
 import { BackupCard } from './BackupCard'
 import { StaffCard } from './StaffCard'
@@ -161,6 +161,8 @@ export function Setup(props: {
       <DisplayCard />
       <CardMachineCard />
       <ReceiptDetailsCard binding={binding} />
+
+      <NoVatCard binding={binding} index={props.index} online={status.link === 'online' && !wrongShop} onChanged={() => props.onSync()} />
 
       {checks && (
         <section className="card wide">

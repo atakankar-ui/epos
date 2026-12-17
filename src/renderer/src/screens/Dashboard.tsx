@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react'
 import { formatPence } from '../../../shared/money'
 import { buildReport, type Report } from '../../../shared/report'
+import { vatRegistered } from '../../../shared/receipt'
 
 export type DashAction = {
   id: string // also the test id: dash-<id>
@@ -27,6 +28,8 @@ export function Dashboard({ dayId, tillName, who, seeFigures, waiting, parked, g
 }) {
   const [report, setReport] = useState<Report | null>(null)
   const [failed, setFailed] = useState(false)
+  const [registered, setRegistered] = useState(false) // the shop has a VAT number
+  useEffect(() => { void window.till.hardware.getShopDetails().then((shop) => setRegistered(vatRegistered(shop)), () => undefined) }, [])
 
   useEffect(() => {
     if (!seeFigures) return
@@ -66,6 +69,9 @@ export function Dashboard({ dayId, tillName, who, seeFigures, waiting, parked, g
             <div className="figure"><small>Refunds</small><b>{money(report?.refunds.totalPence)}</b><span>{report ? `${report.refunds.count} today` : '\u00a0'}</span></div>
             <div className={`figure${waiting > 0 ? ' warn' : ''}`}><small>Waiting to send</small><b>{waiting}</b><span>{waiting > 0 ? 'sends by itself when online' : 'everything is sent'}</span></div>
             <div className="figure"><small>Parked sales</small><b>{parked}</b><span>{parked > 0 ? 'finish before the Z report' : 'none'}</span></div>
+            {registered && report && (report.noVat?.count ?? 0) > 0 && (
+              <div className="figure warn wide" data-testid="dash-novat"><small>Sold today with no VAT rate</small><b>{report.noVat!.count}</b><span>sold at 0% VAT ({formatPence(report.noVat!.pence)}). Give them a rate in Setup, under "Sold today with no VAT rate".</span></div>
+            )}
           </section>
         ) : (
           <p className="dash-private muted" data-testid="dash-private">Today's takings show here when a manager is signed in.</p>

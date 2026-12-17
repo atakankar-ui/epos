@@ -24,6 +24,9 @@ export type Line = {
   discount?: LineDiscount
   // A multi-buy saving on this line, worked out by applyOffers() (see offers.ts), never set by hand.
   offer?: { name: string; pence: number }
+  // True when the till does not know this item's VAT rate (the product has none, or it is a typed-price
+  // Misc item). It is still sold at 0% VAT (VAT_WHEN_UNKNOWN); this is how the reports can count the gap.
+  noVatRate?: true
 }
 
 export type Basket = { lines: Line[] }
@@ -91,6 +94,7 @@ export function addProduct(
     vatRate: product.vatRate ?? VAT_WHEN_UNKNOWN,
     voided: false,
     priceKeyed: keyedPricePence !== undefined,
+    ...(product.vatRate === null ? { noVatRate: true as const } : {}),
   }
   return { basket: { lines: [...basket.lines, line] }, lineId: newLineId }
 }
@@ -107,6 +111,7 @@ export function addMiscItem(basket: Basket, pricePence: number, newLineId: strin
     vatRate: VAT_WHEN_UNKNOWN,
     voided: false,
     priceKeyed: true,
+    noVatRate: true,
   }
   return { lines: [...basket.lines, line] }
 }
@@ -135,8 +140,8 @@ export function refreshLine(basket: Basket, lineId: string, product: Product): B
   return {
     lines: basket.lines.map((l) => {
       if (l.id !== lineId || l.voided || l.productId !== product.id) return l
-      const { originalUnitPence: _was, ...rest } = l
-      return { ...rest, name: product.name, barcode: product.barcode, unitPence: product.pricePence ?? l.unitPence, vatRate: product.vatRate ?? VAT_WHEN_UNKNOWN, priceKeyed: false }
+      const { originalUnitPence: _was, noVatRate: _unknown, ...rest } = l
+      return { ...rest, name: product.name, barcode: product.barcode, unitPence: product.pricePence ?? l.unitPence, vatRate: product.vatRate ?? VAT_WHEN_UNKNOWN, priceKeyed: false, ...(product.vatRate === null ? { noVatRate: true as const } : {}) }
     }),
   }
 }

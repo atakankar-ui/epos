@@ -61,9 +61,12 @@ export type SaleDraft = {
   // Kept on the till only: cash handed to the customer on top of a card sale. The card machine took the
   // sale total plus this. It reaches the database as an audit entry and in the day's report.
   cashbackPence?: number
+  // Kept on the till only: the ids of the lines sold with no VAT rate known (at 0%), so the day's report
+  // can say how many there were. Never sent to the database.
+  noVat?: string[]
 }
 
-export type SaleRecord = { sale: SaleRow; items: SaleItemRow[]; payments: PaymentRow[]; offers?: Record<string, { name: string; pence: number }>; cashbackPence?: number }
+export type SaleRecord = { sale: SaleRow; items: SaleItemRow[]; payments: PaymentRow[]; offers?: Record<string, { name: string; pence: number }>; cashbackPence?: number; noVat?: string[] }
 
 export type Tender =
   // amountPence is only needed when a sale is paid in parts (part cash, part card): how much of the
@@ -140,8 +143,11 @@ export function buildSale(input: {
   const offers: Record<string, { name: string; pence: number }> = {}
   basket.lines.forEach((line, i) => { if (!line.voided && line.offer && lineOfferPence(line) > 0) offers[items[i].id] = { name: line.offer.name, pence: lineOfferPence(line) } })
 
+  const noVat = basket.lines.flatMap((line, i) => (!line.voided && line.noVatRate ? [items[i].id] : []))
+
   return {
     ...(Object.keys(offers).length ? { offers } : {}),
+    ...(noVat.length ? { noVat } : {}),
     ...(cashback > 0 ? { cashbackPence: cashback } : {}),
     sale: {
       id: saleId,
@@ -171,5 +177,6 @@ export function withReceipt(draft: SaleDraft, prefix: string, seq: number): Sale
     payments: draft.payments,
     ...(draft.offers ? { offers: draft.offers } : {}),
     ...(draft.cashbackPence ? { cashbackPence: draft.cashbackPence } : {}),
+    ...(draft.noVat?.length ? { noVat: draft.noVat } : {}),
   }
 }

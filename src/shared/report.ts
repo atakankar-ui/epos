@@ -3,7 +3,7 @@
 //   Z = the end of the day: the figures are fixed, the day closes and a new one starts.
 import { formatPence, formatRate } from './money'
 import type { ReceiptLine } from './escpos'
-import type { ShopDetails } from './receipt'
+import { vatRegistered, type ShopDetails } from './receipt'
 import type { SaleRecord } from './sale'
 import type { RefundRecord } from './refund'
 import type { AuditRow } from './audit'
@@ -56,6 +56,9 @@ export type Report = {
   cashMoves?: CashMoves // how many of each, and how much
   // Card takings on the till (sales less refunds, plus cashback) against the card machine's own end-of-day total, when typed in.
   cardCheck?: { tillPence: number; machinePence: number; differencePence: number } | null
+  // Items sold with no VAT rate known, so at 0% (present from v0.20.0): how many, and what they sold for.
+  // Printed only for a VAT-registered shop, so the accountant can see the size of the gap.
+  noVat?: { count: number; pence: number }
 }
 
 const p = (pounds: number | null | undefined): number => Math.round((pounds ?? 0) * 100)
@@ -73,7 +76,7 @@ export function buildReport(input: {
 }): Report {
   const { day } = input
   const byRate = new Map<number, RateLine>()
-  let items = 0, total = 0, cash = 0, card = 0, discountCount = 0, discountPence = 0
+  let items = 0, total = 0, cash = 0, card = 0, discountCount = 0, discountPence = 0, noVatCount = 0, noVatPence = 0
 
   for (const record of input.sales) {
     total += p(record.sale.total)
@@ -85,6 +88,7 @@ export function buildReport(input: {
       if (item.voided) continue
       items += item.quantity
       const gross = p(item.line_total), vat = p(item.vat_amount)
+      if (record.noVat?.includes(item.id)) { noVatCount += item.quantity; noVatPence += gross }
       const line = byRate.get(item.vat_rate) ?? { rate: item.vat_rate, grossPence: 0, netPence: 0, vatPence: 0 }
       line.grossPence += gross
       line.vatPence += vat
@@ -141,6 +145,7 @@ export function buildReport(input: {
       countedPence: counted, differencePence: counted === null ? null : counted - expected,
     },
     cashMoves: moves,
+    noVat: { count: noVatCount, pence: noVatPence },
     cardCheck: input.cardMachinePence === null || input.cardMachinePence === undefined ? null
       : { tillPence: cardTook, machinePence: input.cardMachinePence, differencePence: input.cardMachinePence - cardTook },
   }
@@ -172,12 +177,16 @@ export function reportLines(report: Report, shop: ShopDetails, timeZone?: string
   pair('Sales less refunds', formatPence(report.netPence), true)
   lines.push({ kind: 'rule' })
 
-  text('VAT on sales', { bold: true })
-  for (const r of report.vat) pair(`  ${formatRate(r.rate)} on ${formatPence(r.netPence)} net`, formatPence(r.vatPence))
-  if (report.vat.length === 0) text('  No sales')
-  pair('  VAT in refunds', `-${formatPence(report.refunds.vatPence)}`)
-  pair('VAT after refunds', formatPence(report.netVatPence), true)
-  lines.push({ kind: 'rule' })
+  // A shop that is not VAT registered (no VAT number) gets no VAT lines at all.
+  if (vatRegistered(shop)) {
+    text('VAT on sales', { bold: true })
+    for (const r of report.vat) pair(`  ${formatRate(r.rate)} on ${formatPence(r.netPence)} net`, formatPence(r.vatPence))
+    if (report.vat.length === 0) text('  No sales')
+    pair('  VAT in refunds', `-${formatPence(report.refunds.vatPence)}`)
+    pair('VAT after refunds', formatPence(report.netVatPence), true)
+    if (report.noVat) pair(`Items with no VAT rate: ${count(report.noVat.count)}`, `(${formatPence(report.noVat.pence)})`)
+    lines.push({ kind: 'rule' })
+  }
 
   pair(`Voided lines (${report.voids.lineCount})`, formatPence(report.voids.linePence))
   pair(`Voided sales (${report.voids.saleCount})`, formatPence(report.voids.salePence))

@@ -1,5 +1,8 @@
 // Setup cards for the barcode scanner and the customer display, and the guided equipment check.
 import { useEffect, useRef, useState } from 'react'
+import { setVat } from '../lib/productEdit'
+import { vatRegistered } from '../../../shared/receipt'
+import type { Binding } from '../../../shared/local'
 import { PortPicker, useHardware } from './Hardware'
 import type { DisplayInfo } from '../../../shared/hardware'
 import { checkScan, type ScanCheck, type ScanKey } from '../../../shared/scanner'
@@ -152,6 +155,78 @@ export function DisplayCard() {
         </>
       )}
       {note && <p className={note.ok ? 'good' : 'error'} role="status" data-testid="display-note">{note.text}</p>}
+    </section>
+  )
+}
+
+// ---------- VAT: what was sold today with no VAT rate ----------
+
+type NoVatRow = { productId: string | null; name: string; qty: number }
+
+export function NoVatCard({ binding, index, online, onChanged }: { binding: Binding; index: ProductIndex | null; online: boolean; onChanged: () => Promise<void> }) {
+  const [registered, setRegistered] = useState<boolean | null>(null)
+  const [rows, setRows] = useState<NoVatRow[]>([])
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    void window.till.hardware.getShopDetails().then((shop) => setRegistered(vatRegistered(shop)))
+    void window.till.local.currentDay().then(async (day) => {
+      if (!day) return setRows([])
+      const sold = new Map<string, NoVatRow>()
+      for (const record of (await window.till.local.dayData(day.id)).sales) {
+        for (const item of record.items) {
+          if (item.voided || !record.noVat?.includes(item.id)) continue
+          const key = item.product_id ?? 'misc'
+          const row = sold.get(key) ?? { productId: item.product_id, name: item.product_id ? item.name : 'Misc items (typed prices)', qty: 0 }
+          row.qty += item.quantity
+          sold.set(key, row)
+        }
+      }
+      setRows([...sold.values()].sort((a, b) => b.qty - a.qty || a.name.localeCompare(b.name)))
+    }, () => setRows([]))
+  }, [])
+
+  if (!registered) return null // a shop with no VAT number prints no VAT at all: nothing to put right
+  const byId = new Map((index?.all ?? []).map((p) => [p.id, p]))
+  // A product that has since been given a rate drops off the list.
+  const open = rows.filter((r) => r.productId === null || byId.get(r.productId)?.vatRate == null)
+
+  async function fix(row: NoVatRow, rate: 0 | 0.05 | 0.2) {
+    const product = row.productId ? byId.get(row.productId) : undefined
+    if (!product) return
+    setBusy(true)
+    setNote(null)
+    try {
+      await setVat(binding, product.id, rate)
+      await window.till.local.upsertProduct({ ...product, vatRate: rate })
+      await onChanged()
+      setNote({ ok: true, text: `${product.name} is now ${rate * 100}% VAT, on every till and in Retail Aid.` })
+    } catch (err) { setNote({ ok: false, text: (err as Error).message }) }
+    setBusy(false)
+  }
+
+  return (
+    <section className="card wide">
+      <h2>Sold today with no VAT rate</h2>
+      <p className="muted">This shop is VAT registered (it has a VAT number on its receipts). A product with no VAT rate is sold at 0% VAT, so the VAT on receipts and on the Z report comes out too low. These were sold today without one, most sold first. Tap the right rate once and it is fixed for good.</p>
+      {open.length === 0 ? <p className="good" data-testid="novat-none">{rows.length ? 'Every product sold today now has a VAT rate.' : 'Nothing has been sold today without a VAT rate.'}</p> : (
+        <ul className="staff" data-testid="novat-list">
+          {open.map((row) => (
+            <li key={row.productId ?? 'misc'}>
+              <span className="name">{row.name}<small>{row.qty} sold today</small></span>
+              {row.productId ? (
+                <span className="row3">
+                  {([0.2, 0.05, 0] as const).map((rate) => <button key={rate} onClick={() => void fix(row, rate)} disabled={busy || !online}>{rate * 100}%</button>)}
+                </span>
+              ) : <small className="muted">No product behind these, so there is no rate to set. Add the items as products to give them one.</small>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {!online && open.some((r) => r.productId) && <p className="muted">Setting a VAT rate needs the internet.</p>}
+      {note && <p className={note.ok ? 'good' : 'error'} role="status" data-testid="novat-note">{note.text}</p>}
+      <p className="muted">To give many products a rate at once, use "Ready for the till" in Retail Aid.</p>
     </section>
   )
 }

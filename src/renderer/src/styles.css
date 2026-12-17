@@ -330,3 +330,5 @@ input:focus-visible, button:focus-visible, select:focus-visible, textarea:focus-
 .top-notice { margin: 8px 10px 0; }
 .restore { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); display: grid; gap: 10px; text-align: left; }
 .restore p { margin: 0; }
+.figure.wide { grid-column: 1 / -1; flex-direction: row; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.figure.wide span { white-space: normal; font-size: 0.8rem; }
