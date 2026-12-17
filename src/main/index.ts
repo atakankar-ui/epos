@@ -14,6 +14,7 @@ import type { Offer } from '../shared/offers'
 import type { QuickButton } from '../shared/buttons'
 import type { Pack } from '../shared/packs'
 import { registerUpdates } from './updater'
+import { startWindowsHelper, stopWindowsHelper } from './printer'
 
 function createWindow(): void {
   const win = new BrowserWindow({
@@ -115,6 +116,7 @@ function registerLocalStorage(): void {
 
 void app.whenReady().then(() => {
   registerLocalStorage()
+  startWindowsHelper(join(app.getPath('userData'), 'helper'))
   registerUpdates()
   createWindow()
   app.on('activate', () => {
@@ -123,7 +125,7 @@ void app.whenReady().then(() => {
 })
 
 app.on('second-instance', () => BrowserWindow.getAllWindows()[0]?.focus())
-app.on('will-quit', () => db?.close())
+app.on('will-quit', () => { stopWindowsHelper(); db?.close() })
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()

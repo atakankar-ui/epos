@@ -8,6 +8,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { PrinterChoice } from '../shared/hardware'
+import { powershellHelper, RAW_PRINTER_CLASS, viaHelper, WinHelper } from './winhelper'
 
 function sendToNetwork(host: string, port: number, bytes: Uint8Array): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -22,48 +23,14 @@ function sendToNetwork(host: string, port: number, bytes: Uint8Array): Promise<v
   })
 }
 
-// Windows keeps a queue for every installed printer. This hands it our bytes untouched
-// ("RAW"), using the same Windows call any till software uses, through PowerShell.
-const WINDOWS_RAW_PRINT = String.raw`
+// Windows keeps a queue for every installed printer. This hands it our bytes untouched ("RAW").
+// It is the one-shot way: it starts PowerShell and compiles the class for this one job. Since v0.20.0
+// it is only the fallback, for when the long-running helper (winhelper.ts) is not there.
+const WINDOWS_RAW_PRINT = `
 param([string]$PrinterName, [string]$DataFile)
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @"
-using System;
-using System.Runtime.InteropServices;
-public class TillRawPrinter {
-  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-  public class DOCINFOW {
-    [MarshalAs(UnmanagedType.LPWStr)] public string pDocName;
-    [MarshalAs(UnmanagedType.LPWStr)] public string pOutputFile;
-    [MarshalAs(UnmanagedType.LPWStr)] public string pDataType;
-  }
-  [DllImport("winspool.drv", EntryPoint = "OpenPrinterW", SetLastError = true, CharSet = CharSet.Unicode)]
-  static extern bool OpenPrinter(string name, out IntPtr handle, IntPtr defaults);
-  [DllImport("winspool.drv", SetLastError = true)] static extern bool ClosePrinter(IntPtr handle);
-  [DllImport("winspool.drv", EntryPoint = "StartDocPrinterW", SetLastError = true, CharSet = CharSet.Unicode)]
-  static extern int StartDocPrinter(IntPtr handle, int level, [In] DOCINFOW info);
-  [DllImport("winspool.drv", SetLastError = true)] static extern bool EndDocPrinter(IntPtr handle);
-  [DllImport("winspool.drv", SetLastError = true)] static extern bool StartPagePrinter(IntPtr handle);
-  [DllImport("winspool.drv", SetLastError = true)] static extern bool EndPagePrinter(IntPtr handle);
-  [DllImport("winspool.drv", SetLastError = true)] static extern bool WritePrinter(IntPtr handle, byte[] bytes, int count, out int written);
-  public static void Send(string printer, byte[] bytes) {
-    IntPtr handle;
-    if (!OpenPrinter(printer, out handle, IntPtr.Zero)) throw new Exception("Windows could not open the printer (error " + Marshal.GetLastWin32Error() + ").");
-    try {
-      DOCINFOW info = new DOCINFOW();
-      info.pDocName = "Till receipt"; info.pDataType = "RAW";
-      if (StartDocPrinter(handle, 1, info) == 0) throw new Exception("Windows could not start the print job (error " + Marshal.GetLastWin32Error() + ").");
-      try {
-        if (!StartPagePrinter(handle)) throw new Exception("Windows could not start the page (error " + Marshal.GetLastWin32Error() + ").");
-        int written;
-        bool ok = WritePrinter(handle, bytes, bytes.Length, out written);
-        int error = Marshal.GetLastWin32Error();
-        EndPagePrinter(handle);
-        if (!ok || written != bytes.Length) throw new Exception("Windows could not send the receipt to the printer (error " + error + ").");
-      } finally { EndDocPrinter(handle); }
-    } finally { ClosePrinter(handle); }
-  }
-}
+${RAW_PRINTER_CLASS}
 "@
 [TillRawPrinter]::Send($PrinterName, [System.IO.File]::ReadAllBytes($DataFile))
 `
@@ -80,21 +47,47 @@ function run(command: string, args: string[]): Promise<void> {
   })
 }
 
-async function sendToSystemPrinter(name: string, bytes: Uint8Array): Promise<void> {
+// The helper that stays running for the life of the till (Windows only). null = every job goes one-shot.
+let helper: WinHelper | null = null
+
+// Start it with the till and wake it with a ping, so the first sale of the day is not the slow one.
+export function startWindowsHelper(folder: string): void {
+  if (process.platform !== 'win32' || process.env.TILL_PRINT_TO_FILE || helper) return
+  try {
+    helper = new WinHelper({ start: powershellHelper(folder) })
+    helper.start()
+    void helper.request({ cmd: 'ping' }, 30000).catch(() => undefined) // the first start compiles: allow it longer
+  } catch {
+    helper = null // the till still prints, the one-shot way
+  }
+}
+
+export function stopWindowsHelper(): void {
+  helper?.stop()
+  helper = null
+}
+
+async function withTempFile<T>(bytes: Uint8Array, work: (file: string, folder: string) => Promise<T>): Promise<T> {
   const folder = await mkdtemp(join(tmpdir(), 'till-print-'))
   try {
     const data = join(folder, 'job.bin')
     await writeFile(data, bytes)
-    if (process.platform === 'win32') {
-      const script = join(folder, 'print.ps1')
-      await writeFile(script, WINDOWS_RAW_PRINT, 'utf8')
-      await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, name, data])
-    } else {
-      await run('lp', ['-d', name, '-o', 'raw', data]) // Mac and Linux, for trying things out
-    }
+    return await work(data, folder)
   } finally {
     await rm(folder, { recursive: true, force: true })
   }
+}
+
+async function sendToSystemPrinter(name: string, bytes: Uint8Array): Promise<void> {
+  await withTempFile(bytes, async (data, folder) => {
+    if (process.platform !== 'win32') return run('lp', ['-d', name, '-o', 'raw', data]) // Mac and Linux, for trying things out
+    const oneShot = async () => {
+      const script = join(folder, 'print.ps1')
+      await writeFile(script, WINDOWS_RAW_PRINT, 'utf8')
+      await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, name, data])
+    }
+    await viaHelper(helper, { cmd: 'printRaw', printer: name, file: data }, oneShot, () => undefined)
+  })
 }
 
 let fileJob = 0
