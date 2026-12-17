@@ -235,7 +235,7 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
         )}
         <span className={`link ${status.link}`} data-testid="link"><i />{linkText}</span>
         {selling
-          ? <button className="small-btn" onClick={() => setMenu(true)}>Menu</button>
+          ? <button className="small-btn" onClick={() => setMenu(true)}>Dashboard</button>
           : <button className="small-btn" onClick={() => setSetup(true)}>Setup</button>}
       </header>
 
@@ -250,7 +250,7 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
           index={index} offers={offers} buttons={buttons} packs={packs} onSavePack={savePack} tillName={binding.tillName} onPay={completeSale} onLooseRefund={looseRefund} onSaveProduct={saveProduct} onReceipts={() => setReceipts(true)} online={status.link === 'online'} tillId={binding.tillId}
           tools={tools} blocked={!!asking || refunding || reporting || receipts}
           onRefund={() => setRefunding(true)} onReports={() => setReporting(true)}
-          onSetup={() => setSetup(true)} menu={menu} setMenu={setMenu} onLock={current ? () => setCurrent(null) : undefined}
+          onSetup={() => setSetup(true)} dayId={day.id} who={current?.name ?? null} seeFigures={!current || current.role === 'manager'} waiting={status.waiting} menu={menu} setMenu={setMenu} onLock={current ? () => setCurrent(null) : undefined}
         />
       )}
 

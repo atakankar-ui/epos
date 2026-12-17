@@ -20,7 +20,7 @@ Do the whole list there once, then connect the till to the real shop.
 - [ ] It says "Setting up this till", downloads the products and shows **Start the day**.
 - [ ] The top bar shows the right shop name and a till name (Till 1, Till 2 …). A test shop shows TEST SHOP.
 
-## 3. Setup (press Menu, top right, then Setup)
+## 3. Setup (press Dashboard, top right, then Setup)
 
 - [ ] **What the receipt says**: fill in shop name, address, VAT number and bottom message. Save. (Needs a Buyer login.)
 - [ ] **Staff and PINs**: add yourself as a Manager and at least one Cashier.
@@ -68,17 +68,17 @@ Do the whole list there once, then connect the till to the real shop.
 - [ ] Type that amount into the card machine and pay with a real card (a small amount you can refund).
 - [ ] Press **Yes, approved**: the receipt prints and says Card. The cash drawer stays shut.
 - [ ] Try once more and press **No, declined or cancelled**: nothing is saved and the basket is still there.
-- [ ] Refund the card sale: **Menu → Refund**, find the receipt, **Refund … to the card**. Do the refund on the
+- [ ] Refund the card sale: **Dashboard → Refund**, find the receipt, **Refund … to the card**. Do the refund on the
       card machine, then press **Yes, refunded**.
 
 ## 7. Manager actions (sign in as the Cashier for these)
 
 - [ ] Tap a line, type a lower price (99), press **Price**: it asks for a manager. Enter the manager PIN and a
       reason. The line shows the new price and "was …".
-- [ ] **Menu → Open drawer (no sale)**: asks for a manager and a reason, then the drawer opens.
-- [ ] **Menu → Refund**: find an earlier receipt, refund one item. Manager PIN, reason, drawer opens, refund
+- [ ] **Dashboard → Open drawer**: asks for a manager and a reason, then the drawer opens.
+- [ ] **Dashboard → Refund**: find an earlier receipt, refund one item. Manager PIN, reason, drawer opens, refund
       slip prints. Try to refund the same item again: it is not offered.
-- [ ] **Menu → Lock the till**: back to "Who is using the till?".
+- [ ] **Dashboard → Lock the till**: back to "Who is using the till?".
 
 ## 7b. Discounts, split payment, parked sales, refund with no receipt
 
@@ -88,25 +88,24 @@ Do the whole list there once, then connect the till to the real shop.
       the rest. The receipt shows both payments.
 - [ ] Scan two items, press **Park**. Serve another customer. Press **Parked**, tap the sale: it comes back.
 - [ ] With a sale parked, try a Z report: the till refuses until the parked sale is finished or voided.
-- [ ] Scan an item a customer is returning with no receipt. **Menu → Refund the items in the basket (no
-      receipt)**: manager PIN, reason, drawer opens, slip says "No receipt".
+- [ ] Scan an item a customer is returning with no receipt. **Dashboard → Refund, no receipt**: manager PIN, reason, drawer opens, slip says "No receipt".
 
 ## 7c. Receipts, products and offers
 
 - [ ] Scan a barcode the shop does not have: choose **Add it as a new product**, type name and price, pick
       the VAT rate. It goes in the basket, and scans normally the next time.
-- [ ] Tap that line, **Menu → Fix the selected product**: change the price. The line updates, and Retail Aid
+- [ ] Tap that line, **Dashboard → Fix a product**: change the price. The line updates, and Retail Aid
       shows the new price.
 - [ ] After a sale, press **Gift receipt**: it prints the items with no prices.
-- [ ] **Menu → Receipts**: open an earlier receipt, **Print a copy**.
-- [ ] **Menu → Setup → Multi-buy offers**: add "3 for" a price on a product you stock. Scan three: the saving
+- [ ] **Dashboard → Receipts**: open an earlier receipt, **Print a copy**.
+- [ ] **Dashboard → Setup → Multi-buy offers**: add "3 for" a price on a product you stock. Scan three: the saving
       comes off by itself and shows on the receipt. Scan a fourth: it is full price.
 
 ## 7d. Product buttons and age checks
 
-- [ ] **Menu → Setup → Product buttons**: add bread, a newspaper and a carrier bag under tabs you name. Back
+- [ ] **Dashboard → Setup → Product buttons**: add bread, a newspaper and a carrier bag under tabs you name. Back
       on the till the tabs and buttons appear; one tap sells.
-- [ ] **Menu → Setup → Age checks**: search "vodka" (then beer, wine, cigarette, vape), read the list, and
+- [ ] **Dashboard → Setup → Age checks**: search "vodka" (then beer, wine, cigarette, vape), read the list, and
       mark them all as 18+.
 - [ ] Scan one of them: the till asks for an age check. **Old enough** adds it; a second one in the same sale
       is not asked about. **No proof of age** sells nothing and logs the refusal.
@@ -115,18 +114,18 @@ Do the whole list there once, then connect the till to the real shop.
 
 - [ ] Scan the barcode on a multi-pack or case: choose **It is a pack of a product I already sell**, pick the
       single product, type how many. The basket shows that many singles. Scan it again: it just works.
-- [ ] If the shop has a scale or deli counter: **Menu → Setup → Scale and deli labels**, choose a setting, scan
+- [ ] If the shop has a scale or deli counter: **Dashboard → Setup → Scale and deli labels**, choose a setting, scan
       a label into the check box. Does the price the till reads match the label? If not, try the other setting.
       Then scan the label on the selling screen, add the product once, and scan a second label of the same item.
-- [ ] Type 1500, **Menu → Paid out**: manager PIN, reason, drawer opens, a slip prints. Put the slip in the drawer.
-- [ ] Type 2000, **Menu → Cash lift**: the same, for cash going to the safe.
-- [ ] Scan an item, type 1000, **Menu → Cashback**: the Card button shows the sale plus £10. Take it on the card
+- [ ] Type 1500, **Dashboard → Paid out**: manager PIN, reason, drawer opens, a slip prints. Put the slip in the drawer.
+- [ ] Type 2000, **Dashboard → Cash lift**: the same, for cash going to the safe.
+- [ ] Scan an item, type 1000, **Dashboard → Cashback**: the Card button shows the sale plus £10. Take it on the card
       machine, press **Yes, approved**, hand over £10 from the drawer. The receipt shows the cashback.
 - [ ] X report: Paid out, Lifted to the safe and Cashback given are all taken off "Should be in the drawer".
 
 ## 7f. Updates (from v0.14.0 onwards)
 
-- [ ] **Menu → Setup → Updates** says the till is up to date, or that a version is ready.
+- [ ] **Dashboard → Setup → Updates** says the till is up to date, or that a version is ready.
 - [ ] When a newer version exists: it downloads by itself, the Start the day page offers **Update now**, the
       till closes, updates and opens again, and nothing waiting to send is lost.
 
@@ -144,8 +143,8 @@ Do the whole list there once, then connect the till to the real shop.
 
 ## 9. End of day
 
-- [ ] **Menu → Reports → X report**: prints. Check the sales total against your own count of the practice sales.
-- [ ] Count the cash in the drawer. **Menu → Reports → Z report**, type the counted total: the report shows
+- [ ] **Dashboard → Reports → X report**: prints. Check the sales total against your own count of the practice sales.
+- [ ] Count the cash in the drawer. **Dashboard → Reports → Z report**, type the counted total: the report shows
       "Exactly right", "Over by" or "Short by", and the difference is what you expect.
 - [ ] Run the card machine's own end-of-day report and type its total when the till asks: the Z report shows
       "They match", or by how much the two differ.
@@ -158,7 +157,7 @@ Do the whole list there once, then connect the till to the real shop.
 
 ## 11. Before going live in the real shop
 
-- [ ] **Menu → Setup → Disconnect** the till from the test shop (only possible when nothing is waiting to send).
+- [ ] **Dashboard → Setup → Disconnect** the till from the test shop (only possible when nothing is waiting to send).
 - [ ] Sign in with the real shop's login and repeat sections 3 and 4.
 - [ ] Make one real sale and one real refund of it, and check both receipts.
 - [ ] Keep the old till or a cash book next to it for the first week, and compare the Z report to it each night.

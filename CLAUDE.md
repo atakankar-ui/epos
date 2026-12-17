@@ -22,7 +22,10 @@ Build one phase at a time and end each with: what was built, what to test, decis
   is three columns: basket | product buttons (the shop's own tabs, then Most sold and Search) | a compact keypad with a
   **Misc item** button right beside it (typed prices are the norm in his shops), action buttons, then Cash and
   Card. He found a large keypad too big and a tiny one too small: keys are about 54px high. Everything else
-  (Refund, Open drawer, Reports, Lock, Setup) is behind **Menu** in the top bar. The bright rules sit at the end
+  is on the **Dashboard** (top-bar button; `screens/Dashboard.tsx`, v0.15.0, replaced the long Menu list Atakan
+  disliked): today's figures (read-only, from `buildReport`, managers only once staff exist; opening it logs
+  nothing), then tiles in three groups (Refunds and receipts, Cash drawer, Day and till) and Setup. The tiles are
+  built in `Selling.tsx`; tests find them by `data-testid="dash-<id>"`. Older notes below that say "Menu" mean it. The bright rules sit at the end
   of `styles.css` and override the first-version styles above them. Never use the class name `card` on a
   button: `.card` is the white panel style.
 - **Local storage** is `src/main/db.ts`: SQLite through Node's built-in `node:sqlite` (no native module to
