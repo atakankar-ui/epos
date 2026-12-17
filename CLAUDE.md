@@ -36,7 +36,7 @@ Build one phase at a time and end each with: what was built, what to test, decis
 - **Sync** is `src/renderer/src/lib/sync.ts`, run from `Till.tsx` every 15 s, after each sale and on
   online/offline events: upsert sale, then lines, then payment with ignore-duplicates; mark sent only when all
   three are in. No connection = stop and retry later; a refusal from the database = keep the sale, record the
-  reason, retry every round, show it in Setup. Products refresh every 10 minutes, but never when the sign-in's
+  reason, retry every 5 minutes (v0.20.0, see Sync order below), show it in Setup. Products refresh every 10 minutes, but never when the sign-in's
   `current_org()` is not this till's shop.
 
 - **Payments** are `screens/Tender.tsx`: cash (with change) and card. **Card is "separate card machine" mode**
@@ -101,13 +101,52 @@ Build one phase at a time and end each with: what was built, what to test, decis
   The product's barcode is the label's first 7 digits (`index.byScaleItem`); the till reads the price only, not
   weights. Look-up order on a scan: product, then pack, then scale label.
 
-- **Hardware**: `shared/receipt.ts` builds a receipt as plain lines; `shared/escpos.ts` turns lines into text
-  (preview, tests) or ESC/POS bytes (PC437, so `£` is 0x9C). `main/printer.ts` sends bytes: network printers by
-  TCP 9100; Windows-installed (USB) printers RAW through winspool via a PowerShell script (no native module);
-  `TILL_PRINT_TO_FILE=<folder>` writes jobs to files for tests. `main/hardware.ts` holds the IPC
-  (`window.till.hardware`): settings per PC in local meta `hardware`, shop receipt details cached in
-  `shop_details` (source of truth: `shop_settings` table, Buyer-only to change). The drawer kick goes at the
-  start of the cash sale's print job. **The Windows USB path has never run on a real Windows PC or printer.**
+- **Hardware** (rebuilt in v0.20.0, `docs/finish-plan.md`; no database change). Settings per PC in local meta
+  `hardware` (`shared/hardware.ts`): `validHardware()` reads old shapes (`drawer: true/false`, no display or
+  scanner) and **every new setting defaults to what v0.15.0 did**. Several Setup cards share the settings, so
+  cards save with `hardware.patchConfig(part)`, never the whole object.
+  - `main/winhelper.ts`: one PowerShell process for the life of the till (Windows only), compiled once, one
+    JSON command per line (`ping`, `printRaw`, `listPorts`, `writePort`, `printerState`), replies matched by
+    `id`. Bytes travel as a temp file path; names are JSON strings, never part of a command line. Helper dead
+    or silent for 8 s = `HelperDown` = that job goes the old one-shot way and a fresh helper starts; a refusal
+    from Windows itself is final (no fallback, no double print). Three failures in a row and it gives up until
+    restart. **No native modules.**
+  - `main/printer.ts`: `sendToPrinter` (network TCP 9100, Windows RAW, or a COM port), `writeToPort`,
+    `listPorts`. `TILL_PRINT_TO_FILE=<folder>` writes every job to a file for tests; `TILL_FAKE_PORTS`.
+  - `shared/escpos.ts`: lines to bytes, with `cut` (partial/full/none), `feedLines` 0 to 8 and `codepage`
+    (pc437 / pc858 / wpc1252: the `ESC t` number and the byte for `£`). `drawerKick(pin, pulseMs)`.
+  - **Drawer** (`DrawerChoice`: none / printer with pin and pulse / COM port): sent as **its own job before the
+    receipt**, never inside it. Order: sale saved, drawer, print. `PrintResult.part` says which piece failed.
+  - **Scanner** (`shared/scanner.ts`, pure): keys under 35 ms apart, 6 or more, are a scan; ends in Enter, Tab or
+    80 ms of silence; letters and `-` allowed; `]E0`-style ids and the per-PC prefix/suffix stripped. The
+    selling screen feeds every key through it: a scan is caught even with the search box focused, and its
+    characters are taken back out of the keypad and the box. Hand typing stays digits only.
+  - **Customer display** (`shared/customerView.ts` pure, `main/display.ts`, `preload/customer.ts`,
+    `renderer/customer.html`): off / second screen (a frameless window that can never take focus) / two-line
+    display on a COM port (2 x 20, throttled to one write per 150 ms). The view never carries cashback, staff
+    or Dashboard figures. `window.till.display.show` is fire-and-forget. `TILL_FAKE_DISPLAY=1` for tests.
+  - **Check this till's equipment** (`shared/equipment.ts`, `screens/EquipmentCheck.tsx`, local meta
+    `equipment_check`): a guided check, one step per screen, and a report (settings, answers, last errors,
+    drawer and print timings; never a PIN or a sales figure) that prints or saves to the Desktop. The Start the
+    day page shows "Equipment not checked yet" until it has been finished once.
+  - **Never run on real hardware from a cloud session.** The helper's own PowerShell is only proved on Windows:
+    `test/winhelper.test.ts` has a Windows-only test, run by `.github/workflows/test-windows.yml`.
+- **Safe to leave with staff** (v0.20.0): once the shop has a manager, opening Setup needs a manager PIN and is
+  logged (`setup_opened`). Auto-lock per PC (`hardware.autoLock`; `shouldIdleLock` in `shared/staff.ts`). New
+  manager PINs are 6 digits (`validNewPin`); old ones keep working.
+- **Sync order** (v0.20.0, `main/db.ts`): `pendingSales` / `pendingOther` give never-refused records first, then
+  refused ones, least recently tried first; a refused record is retried at most every 5 minutes unless forced
+  ("Send and update now"). A refund or log entry is not offered while its own sale (or refund) is unsent.
+- **Fast after a year** (v0.20.0): `sales.receipt_no` and `sales.day_id`, `outbox.day_id` and `outbox.at` are
+  real indexed columns, and table `sold` is a running "most sold" tally; all back-filled once at start-up
+  (`fast_columns` in meta). `test/db-speed.test.ts` holds 100,000 sales to under 50 ms a look-up.
+- **Backup** (`main/backup.ts`): `VACUUM INTO userData/backups/till-YYYY-MM-DD.sqlite` after each Z report (one a
+  day, newest 14 kept), optional second copy. Restore only on a till that is not connected (sign-in page):
+  the old file is moved aside and every number run jumps ahead (`afterRestore`) so receipt numbers cannot clash.
+- **VAT honesty** (v0.20.0): no VAT number in "What the receipt says" = not VAT registered = receipts and X/Z
+  reports print no VAT lines. With one: lines sold with no rate carry `Line.noVatRate`, kept only in the local
+  record (`record.noVat`), counted in `report.noVat` (the report stays `version: 1`), shown on the Dashboard and
+  fixed in Setup with `setVat` (changes only `vat_code`; `fixProduct` would also rename the product).
 
 - **Staff** (`shared/staff.ts`, `lib/staff.ts`, `screens/StaffCard.tsx`): rows in `staff` (Buyer-only to change),
   PIN stored as PBKDF2-SHA256 salt + hash, cached in local meta `staff` for offline checks. With no staff the till
@@ -134,7 +173,9 @@ Build one phase at a time and end each with: what was built, what to test, decis
   `Till-Setup-<version>.exe` to a GitHub Release named `v<package.json version>`. Bump the version first. Everything the
   app needs is bundled into `out/`, so there are no runtime `dependencies`. Installed, the data folder is
   `%APPDATA%/Till` (from `productName`: do not rename it, or tills lose their binding and unsent sales).
-  The trial checklist is `docs/trial-checklist.md`.
+  The trial checklist is `docs/trial-checklist.md`; the shop's own six-step guide is `docs/first-day.md`.
+  **Never start "Build Windows installer" from a branch**: it publishes a release that every till updates to.
+  `.github/workflows/test-windows.yml` only runs the tests on Windows and publishes nothing.
 
 ## Rules that must hold
 
@@ -148,8 +189,8 @@ Build one phase at a time and end each with: what was built, what to test, decis
 - Voided lines stay in the basket, struck through, so Phase 6 can write them to the audit log.
 - While the payment page is open the basket is frozen: typed or scanned digits are cash given, never new items.
 - A card sale is saved only after the cashier confirms the card machine approved it. "No" saves nothing.
-- Printing and the drawer happen after the sale is saved and can never block or undo it; a failure is shown to
-  the cashier with a Print receipt button. Opening the drawer with no sale outside Setup is a Phase 6 manager action.
+- Printing, the drawer and the customer display happen after the sale is saved and can never block, delay or
+  undo it; a failure is shown to the cashier with a Print receipt button. Opening the drawer with no sale outside Setup is a Phase 6 manager action.
 - The audit entry is written before the action takes effect; if it cannot be written, the action does not happen.
   Audit entries are insert-only locally too.
 - A closed day is never changed, locally or in the database. Selling needs an open day.
@@ -160,6 +201,7 @@ Build one phase at a time and end each with: what was built, what to test, decis
 - `npm run dev` to run. Before any push: `npm test` and `npm run build` (type-check + build) must pass, and in a
   cloud session `npm run e2e` (drives the real app like a cashier with stubbed database replies; see
   `test/e2e/till.e2e.cjs`; pass a folder to save screenshots). Look at the screenshots, not just the pass line.
+  The Electron program may need fetching first: `node node_modules/electron/install.js`.
 - Logic with no screen lives in `src/shared/` (money, basket, products, sale rows) and is unit-tested in `test/`,
   as is the local database (`test/db.test.ts`, against a real file).
 - Cloud sessions cannot reach `*.supabase.co` from the shell or from the launched app (only through the Supabase

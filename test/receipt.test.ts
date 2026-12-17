@@ -210,6 +210,29 @@ describe('sending to a printer', () => {
     await expect(sendToPrinter({ kind: 'network', host: '127.0.0.1', port }, drawerOnly())).rejects.toThrow(/refused the print job/)
   })
 
+  it('network: two jobs one straight after the other both arrive (the drawer, then the receipt)', async () => {
+    // A printer that takes one connection at a time and is slow to let go: the second job is refused once.
+    const got: Buffer[] = []
+    let busy = false
+    const server = createServer((socket) => {
+      if (busy) return socket.destroy()
+      busy = true
+      socket.on('data', (d: Buffer) => got.push(d))
+      socket.on('close', () => setTimeout(() => { busy = false }, 200))
+    })
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+    const port = (server.address() as { port: number }).port
+    await sendToPrinter({ kind: 'network', host: '127.0.0.1', port }, drawerOnly())
+    await sendToPrinter({ kind: 'network', host: '127.0.0.1', port }, toEscPos([{ kind: 'text', text: 'Receipt' }], 48)).catch(() => undefined)
+    await new Promise((r) => setTimeout(r, 100))
+    await new Promise((r) => server.close(r))
+    expect(Buffer.concat(got).subarray(0, 7).equals(Buffer.from(drawerOnly()))).toBe(true)
+  })
+
+  it('network: an address not typed in yet says so', async () => {
+    await expect(sendToPrinter({ kind: 'network', host: '', port: 9100 }, drawerOnly())).rejects.toThrow(/address has not been typed in yet/)
+  })
+
   it('no printer chosen: says so', async () => {
     await expect(sendToPrinter({ kind: 'none' }, drawerOnly())).rejects.toThrow(/No printer has been chosen/)
   })

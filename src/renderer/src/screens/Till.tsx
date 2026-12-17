@@ -65,9 +65,7 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
   const [menu, setMenu] = useState(false)
   const [receipts, setReceipts] = useState(false)
   const [day, setDay] = useState<DayInfo | null | undefined>(undefined) // undefined = not read yet
-  const busy = useRef(false)
-  const again = useRef(false)
-  const syncRef = useRef<() => Promise<void>>(async () => undefined)
+  const syncRef = useRef<(forceProducts?: boolean) => Promise<void>>(async () => undefined)
   const lastProducts = useRef(0)
 
   const loadLocal = useCallback(async () => {
@@ -82,12 +80,7 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
   }, [])
 
   // One round: send waiting sales, and now and then fetch fresh prices, staff and receipt details.
-  const sync = useCallback(async (forceProducts = false) => {
-    if (busy.current) {
-      again.current = true // something new to send arrived mid-round: go round once more straight after
-      return
-    }
-    busy.current = true
+  const round = useCallback(async (forceProducts: boolean) => {
     try {
       const next = await syncOnce(binding, forceProducts)
       setStatus(next)
@@ -106,14 +99,30 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
       }
     } catch {
       // A failed round changes nothing on this PC; the next round tries again.
-    } finally {
-      busy.current = false
-      if (again.current) {
-        again.current = false
-        void syncRef.current()
-      }
     }
   }, [binding, loadLocal])
+
+  // Rounds never overlap. A call that arrives while one is running waits for it and then gets a round
+  // of its own, so whoever asked (Setup saving a button, say) is only told "done" once what they changed
+  // has really been fetched. Before v0.20.0 such a call returned at once, and the till could show the
+  // old button order for a moment.
+  const running = useRef<Promise<void> | null>(null)
+  const queued = useRef<{ promise: Promise<void>; force: boolean } | null>(null)
+  const sync = useCallback((forceProducts = false): Promise<void> => {
+    if (!running.current) {
+      const mine: Promise<void> = round(forceProducts).finally(() => { if (running.current === mine) running.current = null })
+      running.current = mine
+      return mine
+    }
+    if (queued.current) {
+      if (forceProducts) queued.current.force = true
+      return queued.current.promise
+    }
+    const next = { force: forceProducts, promise: Promise.resolve() }
+    next.promise = running.current.then(() => { queued.current = null; return syncRef.current(next.force) })
+    queued.current = next
+    return next.promise
+  }, [round])
   syncRef.current = sync
 
   useEffect(() => {

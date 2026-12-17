@@ -1,0 +1,25 @@
+# Runs the tests on a real Windows machine. It builds nothing and publishes nothing, so it is safe on
+# any branch. It is the only place the till's PowerShell helper (printing, COM ports) meets real Windows
+# before a shop does: see "the real helper on Windows" in test/winhelper.test.ts.
+name: Test on Windows
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build

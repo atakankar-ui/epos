@@ -168,7 +168,7 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   await win.fill('input[type=password]', 'x')
   await win.click('button[type=submit]')
   await win.waitForSelector('text=Start the day', { timeout: 20000 })
-  await win.waitForSelector('[data-testid=equipment-note]'); step('first start: the Start the day page says the equipment has not been checked yet (it does not stop the day starting)')
+  await win.waitForSelector('[data-testid=equipment-note]'); await shot('start-day'); step('first start: the Start the day page says the equipment has not been checked yet (it does not stop the day starting)')
   await win.keyboard.type('5000'); assert.equal(await win.textContent('[data-testid=money]'), '£50.00'); await win.keyboard.press('Enter') // Enter starts the day
   await win.waitForSelector('.sell')
   assert.match(await win.textContent('.topbar'), /Corner Test Shop.*Till 2.*TEST SHOP/); await waitingIs(0)
@@ -418,7 +418,7 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   await win.click('.report >> text=Back'); step('X report: totals match every sale and payment in the database; it prints; nothing is reset')
   assert.equal([...server.rows.day_sessions.values()][0].closed_at, undefined)
 
-  await win.click('.reasons >> text=Z report'); await win.waitForSelector('text=Z report: count the cash')
+  await win.click('.reasons >> text=Z report'); await win.waitForSelector('text=Z report: count the cash'); await shot('z-count')
   await win.keyboard.type(String(5000 + cashP - 149 + 100)); await win.click('.approval >> text=Next')
   await win.waitForSelector("text=Z report: the card machine's total"); await win.keyboard.type(String(cardP - 2100)); await win.click('text=Close the day')
   await win.waitForSelector('text=The day is closed. Start a new day when you are ready to sell again.'); await win.waitForSelector('text=Report printed.')
@@ -527,7 +527,8 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   step('Setup: three product buttons on two tabs, with colours; one moved earlier')
   await win.click('text=Back to till')
   assert.deepEqual(await win.locator('.tabs .tab').allInnerTexts(), ['Bakery', 'Papers', 'Most sold', 'Search'])
-  assert.deepEqual(await win.locator('.tile span').allInnerTexts(), ['Mystery Tin', 'Bread roll'])
+  await win.waitForFunction(() => [...document.querySelectorAll('.tile span')].map((e) => e.textContent).join('|') === 'Mystery Tin|Bread roll', null, { timeout: 5000 })
+  assert.deepEqual(await win.locator('.tile span').allInnerTexts(), ['Mystery Tin', 'Bread roll']) // and the till is never shown the old order: Setup waits for the fresh buttons
   await win.click('.tabs >> text=Papers'); assert.deepEqual(await win.locator('.tile span').allInnerTexts(), ['Daily Mirror'])
   await win.click('.tile >> text=Daily Mirror'); await totalIs('£1.30'); await win.click('.tabs >> text=Bakery'); await win.click('.tile >> text=Bread roll'); await totalIs('£1.75'); await shot('buttons-till')
   await win.click('text=Void sale'); await because('Scanned by mistake'); step('the till shows the shop\'s own tabs and buttons in order; one tap sells')
@@ -704,7 +705,7 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
 
   // ----- disconnect -----
   await win.click('button:has-text("Disconnect")'); await win.click('text=Yes, disconnect')
-  await win.waitForSelector('text=Connect this till to a shop'); step('disconnect (nothing waiting) returns to the sign-in page')
+  await win.waitForSelector('text=Connect this till to a shop'); await shot('sign-in'); step('disconnect (nothing waiting) returns to the sign-in page')
 
   // ----- v0.20.0: put a backup back (only possible now that this PC is not connected to a shop) -----
   fs.writeFileSync(path.join(desktop, 'restore-me.sqlite'), 'this is not a till backup'); await win.click('[data-testid=restore-choose]'); await win.waitForSelector('[data-testid=restore-error] >> text=That file is not a till backup.')

@@ -11,7 +11,7 @@ import { plainPortError, plainPrinterError, printerTrouble, validPort, type Port
 import { HELPER_SCRIPT, POWERSHELL_ARGS, powershellHelper, RAW_PRINTER_CLASS, viaHelper, WinHelper, type HelperCommand, type HelperReply } from './winhelper'
 import { spawn } from 'node:child_process'
 
-function sendToNetwork(host: string, port: number, bytes: Uint8Array): Promise<void> {
+function sendOnceToNetwork(host: string, port: number, bytes: Uint8Array): Promise<void> {
   return new Promise((resolve, reject) => {
     const socket = connect({ host, port })
     const fail = (message: string) => { socket.destroy(); reject(new Error(message)) }
@@ -23,6 +23,19 @@ function sendToNetwork(host: string, port: number, bytes: Uint8Array): Promise<v
             : `Could not reach the printer at ${host} (${err.code ?? err.message}).`))
     socket.once('connect', () => socket.end(Buffer.from(bytes), () => resolve()))
   })
+}
+
+// The drawer's job and the receipt now go as two jobs, one straight after the other. Many network
+// printers take one connection at a time and need a moment to let go of the first, so a refusal is
+// tried once more after a short wait before it is reported.
+async function sendToNetwork(host: string, port: number, bytes: Uint8Array): Promise<void> {
+  try {
+    await sendOnceToNetwork(host, port, bytes)
+  } catch (err) {
+    if (!/refused the print job/.test((err as Error).message)) throw err
+    await new Promise((r) => setTimeout(r, 500))
+    await sendOnceToNetwork(host, port, bytes)
+  }
 }
 
 // Windows keeps a queue for every installed printer. This hands it our bytes untouched ("RAW").
