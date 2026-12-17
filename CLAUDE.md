@@ -137,9 +137,10 @@ Build one phase at a time and end each with: what was built, what to test, decis
 - **Sync order** (v0.20.0, `main/db.ts`): `pendingSales` / `pendingOther` give never-refused records first, then
   refused ones, least recently tried first; a refused record is retried at most every 5 minutes unless forced
   ("Send and update now"). A refund or log entry is not offered while its own sale (or refund) is unsent.
-- **Fast after a year** (v0.20.0): `sales.receipt_no` and `sales.day_id`, `outbox.day_id` and `outbox.at` are
-  real indexed columns, and table `sold` is a running "most sold" tally; all back-filled once at start-up
-  (`fast_columns` in meta). `test/db-speed.test.ts` holds 100,000 sales to under 50 ms a look-up.
+- **Fast after a year** (v0.20.0): table `sale_index` (sale id, receipt number, trading day; a small table
+  beside `sales`, because adding columns to `sales` itself meant rewriting every sale on the first start),
+  indexed columns `outbox.day_id` and `outbox.at`, and table `sold`, a running "most sold" tally. All filled
+  in once at start-up in one pass (`fast_columns` in meta). `test/db-speed.test.ts` holds 100,000 sales to under 50 ms a look-up.
 - **Backup** (`main/backup.ts`): `VACUUM INTO userData/backups/till-YYYY-MM-DD.sqlite` after each Z report (one a
   day, newest 14 kept), optional second copy. Restore only on a till that is not connected (sign-in page):
   the old file is moved aside and every number run jumps ahead (`afterRestore`) so receipt numbers cannot clash.

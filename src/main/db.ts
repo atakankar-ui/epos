@@ -71,34 +71,52 @@ export class LocalDb {
 
   // v0.20.0: stay fast after a year of sales. The receipt number and the trading day used to be dug out
   // of each sale's JSON on every look-up, and "Most sold" re-read every sale ever made after each one.
-  // Now they are real, indexed columns and a running tally, filled in once for a till that already has sales.
+  // Now there is a small index beside the sales (`sale_index`) and a running tally (`sold`), filled in
+  // once for a till that already has sales.
+  //
+  // The index is its own small table on purpose. Adding columns to `sales` itself would mean rewriting
+  // every sale (about 1 KB each) on the first start: 17 seconds for a year of sales on a slow disk.
+  // This way the sales are only read, once, and a few megabytes are written.
   private keepFast(): void {
-    this.addColumn('sales', 'receipt_no', 'text')
-    this.addColumn('sales', 'day_id', 'text')
     this.addColumn('outbox', 'day_id', 'text') // refunds: the trading day
     this.addColumn('outbox', 'at', 'text') // log entries: when it happened
     this.db.exec(`
+      create table if not exists sale_index (sale_id text primary key, receipt_no text not null, day_id text, receipt_seq integer not null) without rowid;
       create table if not exists sold (product_id text primary key, quantity real not null);
-      create index if not exists sales_receipt on sales (receipt_no);
-      create index if not exists sales_day on sales (day_id, receipt_seq);
       create index if not exists outbox_day on outbox (kind, day_id);
       create index if not exists outbox_at on outbox (kind, at);
     `)
-    if (this.getMeta('fast_columns') === '1') return
-    this.transaction(() => {
-      this.db.exec(`
-        update sales set receipt_no = json_extract(payload, '$.sale.receipt_no'), day_id = json_extract(payload, '$.sale.day_session_id') where receipt_no is null;
-        update outbox set day_id = json_extract(payload, '$.refund.day_session_id') where kind = 'refund' and day_id is null;
-        update outbox set at = json_extract(payload, '$.occurred_at') where kind = 'audit' and at is null;
-        delete from sold;
-        insert into sold (product_id, quantity)
-          select json_extract(i.value, '$.product_id') as product, sum(json_extract(i.value, '$.quantity'))
-          from sales, json_each(sales.payload, '$.items') as i
-          where json_extract(i.value, '$.product_id') is not null and json_extract(i.value, '$.voided') = 0
-          group by product;
-      `)
-      this.setMeta('fast_columns', '1')
-    })
+    if (this.getMeta('fast_columns') !== '2') {
+      this.transaction(() => {
+        this.db.exec(`
+          delete from sale_index;
+          delete from sold;
+          update outbox set day_id = json_extract(payload, '$.refund.day_session_id') where kind = 'refund' and day_id is null;
+          update outbox set at = json_extract(payload, '$.occurred_at') where kind = 'audit' and at is null;
+        `)
+        const index = this.db.prepare('insert into sale_index (sale_id, receipt_no, day_id, receipt_seq) values (?, ?, ?, ?)')
+        const page = this.db.prepare('select rowid as n, payload from sales where rowid > ? order by rowid limit 2000')
+        const tally = new Map<string, number>()
+        for (let after = 0; ;) {
+          const rows = page.all(after) as Array<{ n: number; payload: string }>
+          if (rows.length === 0) break
+          for (const row of rows) {
+            const record = JSON.parse(row.payload) as SaleRecord
+            index.run(record.sale.id, record.sale.receipt_no, record.sale.day_session_id, record.sale.receipt_seq)
+            for (const item of record.items) if (item.product_id && !item.voided) tally.set(item.product_id, (tally.get(item.product_id) ?? 0) + item.quantity)
+          }
+          after = rows[rows.length - 1].n
+        }
+        const sold = this.db.prepare('insert into sold (product_id, quantity) values (?, ?)')
+        for (const [product, quantity] of tally) sold.run(product, quantity)
+        this.setMeta('fast_columns', '2')
+      })
+    }
+    // The look-up indexes are made after the fill-in: building them once is quicker than keeping them up as it goes.
+    this.db.exec(`
+      create index if not exists sale_index_receipt on sale_index (receipt_no);
+      create index if not exists sale_index_day on sale_index (day_id, receipt_seq);
+    `)
   }
 
   private addColumn(table: 'sales' | 'outbox' | 'products', column: string, type: string): boolean {
@@ -207,8 +225,10 @@ export class LocalDb {
       const seq = Number(this.getMeta(key) ?? '1')
       const stamped = { ...draft, sale: { ...draft.sale, day_session_id: this.currentDay()?.id ?? null } }
       const record = withReceipt(stamped, binding.receiptPrefix, seq)
-      this.db.prepare('insert into sales (id, receipt_seq, payload, created_at, receipt_no, day_id) values (?, ?, ?, ?, ?, ?)')
-        .run(record.sale.id, seq, JSON.stringify(record), new Date().toISOString(), record.sale.receipt_no, record.sale.day_session_id)
+      this.db.prepare('insert into sales (id, receipt_seq, payload, created_at) values (?, ?, ?, ?)')
+        .run(record.sale.id, seq, JSON.stringify(record), new Date().toISOString())
+      this.db.prepare('insert into sale_index (sale_id, receipt_no, day_id, receipt_seq) values (?, ?, ?, ?)')
+        .run(record.sale.id, record.sale.receipt_no, record.sale.day_session_id, seq)
       // The running "most sold" tally. Voided lines and typed-price items do not count.
       const tally = this.db.prepare('insert into sold (product_id, quantity) values (?, ?) on conflict (product_id) do update set quantity = quantity + excluded.quantity')
       for (const item of record.items) if (item.product_id && !item.voided) tally.run(item.product_id, item.quantity)
@@ -289,7 +309,7 @@ export class LocalDb {
   }
 
   findSale(receiptNo: string): SaleRecord | null {
-    const row = this.db.prepare('select payload from sales where receipt_no = ? limit 1')
+    const row = this.db.prepare('select s.payload from sale_index i join sales s on s.id = i.sale_id where i.receipt_no = ? limit 1')
       .get(String(receiptNo)) as { payload: string } | undefined
     return row ? (JSON.parse(row.payload) as SaleRecord) : null
   }
@@ -385,7 +405,7 @@ export class LocalDb {
     const row = this.db.prepare('select payload from days where id = ?').get(String(dayId)) as { payload: string } | undefined
     if (!row) throw new Error('That day is not on this till.')
     const day = JSON.parse(row.payload) as DayInfo
-    const sales = (this.db.prepare('select payload from sales where day_id = ? order by receipt_seq').all(day.id) as Array<{ payload: string }>)
+    const sales = (this.db.prepare('select s.payload from sale_index i join sales s on s.id = i.sale_id where i.day_id = ? order by i.receipt_seq').all(day.id) as Array<{ payload: string }>)
       .map((r) => JSON.parse(r.payload) as SaleRecord)
     const refunds = (this.db.prepare("select payload from outbox where kind = 'refund' and day_id = ? order by seq").all(day.id) as Array<{ payload: string }>)
       .map((r) => JSON.parse(r.payload) as RefundRecord)
