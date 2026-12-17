@@ -589,6 +589,30 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   assert.ok(/Paid out \(1\)\s+-£15\.00/.test(xCash) && /Lifted to the safe \(1\)\s+-£20\.00/.test(xCash) && /Cashback given \(1\)\s+-£10\.00/.test(xCash), xCash)
   await win.click('.report >> text=Back'); await win.click('.tender >> text=Close'); step('X report: paid out, lift and cashback are taken off what should be in the drawer')
 
+  // ----- v0.20.0: the scanner on a real one's terms (Tab endings, the search box, letters, extra characters) -----
+  const scanTab = async (code) => { await win.keyboard.type(code); await win.keyboard.press('Tab') }
+  await scanTab('5000112637922'); await totalIs('£1.49'); await scanTab('5000112637922'); await totalIs('£2.98')
+  assert.equal(await win.evaluate(() => document.activeElement === document.body || document.activeElement === null), true); step('a scan ending in Tab adds the item, and the Tab does not move the focus')
+  await win.click('.tabs >> text=Search'); await win.fill('.search-box', 'bread'); await win.focus('.search-box')
+  await scan('0012345678905'); await totalIs('£4.18'); assert.equal(await win.inputValue('.search-box'), 'bread'); assert.equal((await win.textContent('[data-testid=entry]')).trim(), '')
+  await scanTab('5000112637922'); await totalIs('£5.67'); assert.equal(await win.inputValue('.search-box'), 'bread'); assert.equal(await win.evaluate(() => document.activeElement?.className), 'search-box')
+  step('a scan while the search box has the focus goes in the basket, not in the search box')
+  await win.keyboard.type('7'); await win.waitForTimeout(120); await win.keyboard.type('7'); assert.equal(await win.inputValue('.search-box'), 'bread77'); step('typing in the search box by hand still types')
+  await win.click('.tabs >> text=Bakery'); await win.click('text=Void sale'); await because('Scanned by mistake')
+  await scan(']E05000112637922'); await totalIs('£1.49'); step('a scanner that sends a symbology id (]E0) first still finds the product')
+  await scan('SHELF-0042-A'); await win.waitForSelector('text=No product with barcode SHELF-0042-A'); await win.click('.approval button:has-text("Cancel")'); await win.waitForSelector('.approval', { state: 'detached' }); await win.waitForTimeout(150); step('a shelf label with letters and dashes is read whole')
+  await win.keyboard.type('5000112637922'); await win.waitForTimeout(250); await totalIs('£2.98'); assert.equal((await win.textContent('[data-testid=entry]')).trim(), ''); step('a scanner that sends no Enter at all: the scan is taken after a short pause')
+  await win.click('text=Void sale'); await because('Scanned by mistake')
+  await openSetup(); await win.click('[data-testid=scan-start]'); await scan('5000112637922'); await win.waitForSelector('[data-testid=scan-verdict]')
+  assert.equal(await win.textContent('[data-testid=scan-raw]'), '5000112637922'); assert.equal(await win.textContent('[data-testid=scan-verdict]'), 'Good.'); assert.match(await win.textContent('[data-testid=scan-result]'), /ended with: Enter.*knows this as: COLA 500ML/)
+  await win.click('[data-testid=scan-start]'); await win.keyboard.type('~5000112637922'); await win.keyboard.press('Tab'); await win.waitForSelector('[data-testid=scan-verdict]'); assert.match(await win.textContent('[data-testid=scan-verdict]'), /characters the till does not expect/)
+  await win.fill('[data-testid=scan-prefix]', '~'); await win.click('[data-testid=scan-start]'); await win.keyboard.type('~5000112637922'); await win.keyboard.press('Tab'); await win.waitForSelector('[data-testid=scan-verdict]')
+  assert.equal(await win.textContent('[data-testid=scan-verdict]'), 'Good. Your scanner ends with Tab, which the till accepts. The till removed the extra characters and reads it as 5000112637922.'); await shot('scanner-check')
+  await win.click('[data-testid=scan-start]'); await win.keyboard.type('5000112637922', { delay: 60 }); await win.keyboard.press('Enter'); await win.waitForSelector('[data-testid=scan-verdict]'); assert.match(await win.textContent('[data-testid=scan-verdict]'), /as slowly as typing/)
+  step('Setup: the Scanner check shows what arrived, how it ended and how fast, and says what to change')
+  await win.click('text=Back to till'); await scan('~5000112637922'); await totalIs('£1.49'); await win.click('text=Void sale'); await because('Scanned by mistake'); step('the extra character set in Setup is removed from every scan at the till')
+  await openSetup(); await win.fill('[data-testid=scan-prefix]', ''); await win.click('text=Back to till')
+
   fs.rmSync(printJobs, { recursive: true, force: true }) // the printer "breaks"
   await scan('5000112637922'); await win.click('.pay.by-cash'); await win.click('.quick >> text=Exact')
   await win.waitForSelector('text=/The sale is saved, but the printer did not respond/'); await shot('printer-failed')

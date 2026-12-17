@@ -21,6 +21,8 @@ import { CASH_LIFT_REASONS, CASH_MOVE_WORDS, cashSlip, MAX_CASHBACK_PENCE, PAID_
 import type { ProductInput } from '../lib/productEdit'
 import type { TillTools } from './Till'
 import { Dashboard } from './Dashboard'
+import { flushScan, idleScan, SCAN_IDLE_MS, scanKey, type Scan } from '../../../shared/scanner'
+import type { ScannerSettings } from '../../../shared/hardware'
 
 type Message = { kind: 'info' | 'error'; text: string }
 
@@ -90,6 +92,15 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
   const [packing, setPacking] = useState<string | null>(null) // the barcode being saved as a pack
   const [scale, setScale] = useState<ScaleFormat>('off')
   const [cashback, setCashback] = useState(0) // pence to hand over on top of this card sale
+  const [scanner, setScanner] = useState<ScannerSettings>({ stripPrefix: '', stripSuffix: '' })
+  // The scan recogniser's memory, and what the keypad and search box held when a burst of keys began.
+  const scanState = useRef(idleScan)
+  const beforeBurst = useRef({ entry: '', query: '' })
+  const scanTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const entryRef = useRef('')
+  const queryRef = useRef('')
+  entryRef.current = entry
+  queryRef.current = query
   const pendingQty = useRef(1) // how many to add once the price being asked for is typed
   const pendingPrice = useRef<number | undefined>(undefined) // the price on a scale label whose product is being added
   const listRef = useRef<HTMLUListElement>(null)
@@ -107,7 +118,7 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
 
   useEffect(() => {
     void window.till.local.topProductIds(24).then(setTopIds)
-    void window.till.hardware.getConfig().then((c) => setCardOn(c.card !== 'off'))
+    void window.till.hardware.getConfig().then((c) => { setCardOn(c.card !== 'off'); setScanner(c.scanner) })
     void window.till.local.getParked().then(setParked)
     void window.till.local.getScale().then(setScale)
   }, [])
@@ -159,7 +170,27 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
     }
   }
 
-  // Enter (from the scanner, the keyboard or the on-screen key).
+  // Find what a barcode stands for and put it in the basket: a product, then a pack, then a scale label.
+  const lookup = useCallback((code: string) => {
+    const product = findByBarcode(index, code)
+    if (product) return sell(product)
+    // The barcode on a case or multi-pack: several of a product the shop already has.
+    const pack = findPack(packIndex, code, productsById)
+    if (pack) {
+      sell(pack.product, undefined, false, pack.pack.quantity)
+      if (pack.product.pricePence !== null) say('info', `Pack of ${pack.pack.quantity}: ${pack.product.name}.`)
+      return
+    }
+    // A label from the shop's own scale: the price is inside the barcode.
+    const label = readScaleLabel(code, scale)
+    const weighed = label ? index.byScaleItem.get(label.item) : undefined
+    if (label && weighed) return sell(weighed, label.pricePence)
+    say('error', label ? `No product yet for scale label ${label.item}.` : `No product with barcode ${code}.`)
+    setUnknown(code) // offer to add it
+    setEntry('')
+  }, [index, packIndex, productsById, scale, sell])
+
+  // Enter (from the keyboard or the on-screen key).
   const enter = useCallback(() => {
     if (needsPrice) {
       const price = keyedPence(entry)
@@ -167,23 +198,15 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
       return sell(needsPrice, price, false, pendingQty.current)
     }
     if (!entry) return
-    const product = findByBarcode(index, entry)
-    if (product) return sell(product)
-    // The barcode on a case or multi-pack: several of a product the shop already has.
-    const pack = findPack(packIndex, entry, productsById)
-    if (pack) {
-      sell(pack.product, undefined, false, pack.pack.quantity)
-      if (pack.product.pricePence !== null) say('info', `Pack of ${pack.pack.quantity}: ${pack.product.name}.`)
-      return
-    }
-    // A label from the shop's own scale: the price is inside the barcode.
-    const label = readScaleLabel(entry, scale)
-    const weighed = label ? index.byScaleItem.get(label.item) : undefined
-    if (label && weighed) return sell(weighed, label.pricePence)
-    say('error', label ? `No product yet for scale label ${label.item}.` : `No product with barcode ${entry}.`)
-    setUnknown(entry) // offer to add it
-    setEntry('')
-  }, [entry, index, needsPrice, packIndex, productsById, scale, sell])
+    lookup(entry)
+  }, [entry, lookup, needsPrice, sell])
+
+  // A whole barcode from the scanner, wherever the keyboard focus was.
+  const scanned = useCallback((scan: Scan) => {
+    if (!scan.valid) return say('error', `The scanner sent something the till cannot read: ${scan.raw.slice(0, 40)}. Scan it again. If it keeps happening, run the Scanner check in Setup.`)
+    if (needsPrice) return say('error', `${needsPrice.name} is waiting for its price. Type the price and press Enter, or press Clear, then scan again.`)
+    lookup(scan.code)
+  }, [lookup, needsPrice])
 
   const press = useCallback((key: string) => {
     if (key === 'C') {
@@ -195,21 +218,51 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
     setEntry((current) => (current + key).slice(0, MAX_ENTRY))
   }, [])
 
-  // A barcode scanner behaves like a keyboard: it types the digits, then Enter.
+  // A barcode scanner behaves like a keyboard: it types the code very fast, then Enter or Tab.
+  // Every key goes through the scan recogniser (shared/scanner.ts). Slow keys are typing, handled as
+  // always. A fast burst is a scan wherever the focus is, the search box included: its characters are
+  // taken back out of the keypad and the search box, Tab does not move the focus, and the item goes in
+  // the basket.
   useEffect(() => {
+    const elsewhere = () => !!(paying || blocked || menu || discounting || showParked || unknown || adding || fixing || packing || ageAsk)
+    const takeBack = () => { setEntry(beforeBurst.current.entry); setQuery(beforeBurst.current.query) }
+    const stopTimer = () => { if (scanTimer.current) { clearTimeout(scanTimer.current); scanTimer.current = null } }
     function onKey(event: KeyboardEvent) {
-      if (paying || blocked || menu || discounting || showParked || unknown || adding || fixing || packing || ageAsk) return // another page has the keyboard; a scan must not add items now
+      if (elsewhere()) { scanState.current = idleScan; stopTimer(); return } // another page has the keyboard; a scan must not add items now
+      if (event.ctrlKey || event.altKey || event.metaKey) return
+      const step = scanKey(scanState.current, { key: event.key, t: event.timeStamp }, scanner)
+      scanState.current = step.state
+      if (step.before) scanned(step.before)
+      if (step.action === 'hold') {
+        event.preventDefault()
+        if (step.confirmed) takeBack()
+        // A scanner that sends no Enter: the scan is finished by a short silence.
+        stopTimer()
+        scanTimer.current = setTimeout(() => {
+          scanTimer.current = null
+          const done = flushScan(scanState.current, performance.now(), scanner)
+          scanState.current = done.state
+          if (done.scan && !elsewhere()) scanned(done.scan)
+        }, SCAN_IDLE_MS + 20)
+        return
+      }
+      if (step.action === 'scan') {
+        event.preventDefault() // the Enter or Tab that ended it does nothing else
+        stopTimer()
+        scanned(step.scan!)
+        return
+      }
+      if (step.begins) beforeBurst.current = { entry: entryRef.current, query: queryRef.current }
       const target = event.target as HTMLElement | null
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return // typing in the search box
-      if (event.ctrlKey || event.altKey || event.metaKey) return
       if (/^\d$/.test(event.key)) press(event.key)
       else if (event.key === 'Enter') { event.preventDefault(); enter() }
       else if (event.key === 'Backspace') setEntry((current) => current.slice(0, -1))
       else if (event.key === 'Escape') press('C')
     }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [adding, ageAsk, blocked, discounting, enter, fixing, menu, packing, paying, press, showParked, unknown])
+    return () => { window.removeEventListener('keydown', onKey); stopTimer() }
+  }, [adding, ageAsk, blocked, discounting, enter, fixing, menu, packing, paying, press, scanned, scanner, showParked, unknown])
 
   // Keep the newest or selected line in view.
   useEffect(() => {
