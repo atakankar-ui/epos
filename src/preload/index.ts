@@ -4,6 +4,7 @@ import type { LocalApi } from '../shared/local'
 import type { DisplayApi, HardwareApi } from '../shared/hardware'
 import type { UpdatesApi } from '../shared/updates'
 import type { EquipmentApi } from '../shared/equipment'
+import type { BackupApi } from '../shared/backup'
 
 const local: LocalApi = {
   getState: () => ipcRenderer.invoke('local:getState'),
@@ -78,6 +79,14 @@ const equipment: EquipmentApi = {
   saveReport: (link) => ipcRenderer.invoke('equipment:saveReport', link),
 }
 
+const backup: BackupApi = {
+  status: () => ipcRenderer.invoke('backup:status'),
+  now: () => ipcRenderer.invoke('backup:now'),
+  chooseCopy: (clear) => ipcRenderer.invoke('backup:chooseCopy', clear),
+  pickRestore: () => ipcRenderer.invoke('backup:pickRestore'),
+  restore: (file, typed) => ipcRenderer.invoke('backup:restore', file, typed),
+}
+
 const updates: UpdatesApi = {
   status: () => ipcRenderer.invoke('updates:status'),
   check: () => ipcRenderer.invoke('updates:check'),
@@ -90,6 +99,7 @@ const till = {
   hardware,
   display,
   equipment,
+  backup,
   updates,
 }
 

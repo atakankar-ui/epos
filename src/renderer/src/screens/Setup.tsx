@@ -10,6 +10,7 @@ import { signOutQuietly } from './Till'
 import { CardMachineCard, DrawerCard, LockCard, PrinterCard, ReceiptDetailsCard } from './Hardware'
 import { DisplayCard, ScannerCard } from './Equipment'
 import { EquipmentCheckCard } from './EquipmentCheck'
+import { BackupCard } from './BackupCard'
 import { StaffCard } from './StaffCard'
 import { OffersCard } from './OffersCard'
 import { AgeCard, ButtonsCard } from './ButtonsCard'
@@ -178,6 +179,7 @@ export function Setup(props: {
         </section>
       )}
 
+      <BackupCard />
       <UpdateCard waiting={status.waiting} />
 
       <section className="card wide">

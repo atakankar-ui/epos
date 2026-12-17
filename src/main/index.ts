@@ -6,6 +6,7 @@ import { LocalDb } from './db'
 import { registerHardware } from './hardware'
 import { registerDisplay } from './display'
 import { registerEquipment } from './equipment'
+import { registerBackup } from './backup'
 import type { Binding, ParkedSale } from '../shared/local'
 import type { Product } from '../shared/products'
 import type { SaleDraft } from '../shared/sale'
@@ -77,7 +78,10 @@ let db: LocalDb
 let customerDisplay: ReturnType<typeof registerDisplay> | null = null
 
 function registerLocalStorage(): void {
-  db = new LocalDb(join(app.getPath('userData'), 'till.sqlite'))
+  const file = join(app.getPath('userData'), 'till.sqlite')
+  db = new LocalDb(file)
+  // Putting a backup back: close the file, swap it, open it again. Everything else asks for `db` afresh each time.
+  const backups = registerBackup(() => db, (swap) => { db.close(); try { swap() } finally { db = new LocalDb(file) } }, () => mainWindow)
   ipcMain.handle('local:getState', () => db.getState())
   ipcMain.handle('local:bind', (_e, binding: Binding) => db.bind(binding))
   ipcMain.handle('local:unbind', () => db.unbind())
@@ -104,7 +108,11 @@ function registerLocalStorage(): void {
   ipcMain.handle('local:pendingOther', (_e, limit: number, onlyDayOpens?: boolean, force?: boolean) => db.pendingOther(limit, !!onlyDayOpens, !!force))
   ipcMain.handle('local:currentDay', () => db.currentDay())
   ipcMain.handle('local:openDay', (_e, input: Parameters<LocalDb['openDay']>[0]) => db.openDay(input))
-  ipcMain.handle('local:closeDay', (_e, input: Parameters<LocalDb['closeDay']>[0]) => db.closeDay(input))
+  ipcMain.handle('local:closeDay', (_e, input: Parameters<LocalDb['closeDay']>[0]) => {
+    const day = db.closeDay(input)
+    setImmediate(() => backups.afterZ()) // after the Z report is safely saved, never before
+    return day
+  })
   ipcMain.handle('local:dayData', (_e, dayId: string) => db.dayData(dayId))
   ipcMain.handle('local:listDays', (_e, limit: number) => db.listDays(limit))
   ipcMain.handle('local:topProductIds', (_e, limit: number) => db.topProductIds(limit))

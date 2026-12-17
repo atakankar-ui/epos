@@ -101,12 +101,17 @@ export async function syncOnce(binding: Binding, force = false): Promise<SyncSta
       }
     }
 
-    // Then refunds and audit entries, in the order they happened (a refund needs its sale to be there first).
-    if (link === 'online') {
-      for (const item of await local.pendingOther(100, false, force)) {
+    // Then refunds and audit entries, in the order they happened. A log entry about a refund is held back
+    // until that refund has gone, so once something has been sent, look again straight away for what it
+    // was holding up, rather than leaving it to the next round.
+    for (let pass = 0; pass < 5 && link === 'online'; pass++) {
+      const items = await local.pendingOther(100, false, force && pass === 0)
+      let sent = 0
+      for (const item of items) {
         const failure = await sendOther(item)
         if (!failure) {
           await local.markOtherSynced(item.id)
+          sent++
         } else if (failure.kind === 'refused') {
           await local.markOtherRefused(item.id, failure.message)
         } else {
@@ -114,6 +119,7 @@ export async function syncOnce(binding: Binding, force = false): Promise<SyncSta
           break
         }
       }
+      if (sent === 0) break
     }
   }
 

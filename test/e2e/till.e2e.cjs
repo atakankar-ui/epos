@@ -137,7 +137,7 @@ function handle(route) {
 let app, win
 const errors = []
 async function launch() {
-  app = await electron.launch({ executablePath: path.join(dir, 'node_modules/electron/dist/electron'), args: ['--no-sandbox', `--user-data-dir=${profile}`, ...(process.env.TILL_SHOT_SCALE ? [`--force-device-scale-factor=${process.env.TILL_SHOT_SCALE}`] : []), dir], cwd: dir, env: { ...process.env, TILL_PRINT_TO_FILE: printJobs, TILL_FAKE_UPDATE: '0.15.0', TILL_FAKE_PORTS: 'COM3,COM7', TILL_FAKE_DISPLAY: '1', TILL_REPORT_DIR: desktop } })
+  app = await electron.launch({ executablePath: path.join(dir, 'node_modules/electron/dist/electron'), args: ['--no-sandbox', `--user-data-dir=${profile}`, ...(process.env.TILL_SHOT_SCALE ? [`--force-device-scale-factor=${process.env.TILL_SHOT_SCALE}`] : []), dir], cwd: dir, env: { ...process.env, TILL_PRINT_TO_FILE: printJobs, TILL_FAKE_UPDATE: '0.15.0', TILL_FAKE_PORTS: 'COM3,COM7', TILL_FAKE_DISPLAY: '1', TILL_REPORT_DIR: desktop, TILL_PICK_FOLDER: path.join(desktop, 'usb'), TILL_PICK_FILE: path.join(desktop, 'restore-me.sqlite') } })
   win = await app.firstWindow()
   win.on('pageerror', (e) => errors.push(e.message))
   await win.route('https://gobbuzoypsfbrkayfuod.supabase.co/**', handle)
@@ -434,6 +434,8 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   assert.equal(rep.vat.reduce((t, v) => t + v.grossPence, 0), salesP); assert.equal(audits('z_report').length, 1); assert.equal(audits('x_report')[0].details.report.sales.totalPence, salesP)
   step('Z report: counted cash £1 over is shown; the card machine total matches the till; the day is closed; the full report is saved in the database for the retail app; both reports are logged')
 
+  const backups = path.join(profile, 'backups'); for (let i = 0; i < 50 && !(fs.existsSync(backups) && fs.readdirSync(backups).length); i++) await win.waitForTimeout(100)
+  assert.match(fs.readdirSync(backups)[0], /^till-\d{4}-\d{2}-\d{2}\.sqlite$/); assert.ok(fs.statSync(path.join(backups, fs.readdirSync(backups)[0])).size > 100000); step('after the Z report the till backs its file up by itself')
   await win.click('text=Past reports'); await win.click('.results >> text=Z number 1'); await win.waitForSelector('[data-testid=report]')
   assert.equal(await win.textContent('[data-testid=report]'), zText); await win.click('.report >> text=Back'); await win.click('.tender >> text=Close'); step('the closed day cannot be sold into; its Z report can be opened again, unchanged')
   await win.click('button:has-text("Start the day")'); await win.waitForSelector('.sell'); await waitingIs(0)
@@ -645,6 +647,13 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   step('equipment check: one step per screen, "No" shows what to try and lets them retry; the report lists every answer and setting, prints, and saves to the Desktop')
   await win.click('text=Back to till')
 
+  // ----- v0.20.0: backup -----
+  await openSetup(); await win.waitForSelector('[data-testid=backup-last]'); assert.match(await win.textContent('[data-testid=backup-copy]'), /No second copy/)
+  await win.click('[data-testid=backup-now]'); await win.waitForSelector('[data-testid=backup-note] >> text=Backed up.')
+  await win.click('[data-testid=backup-also]'); await win.waitForSelector('[data-testid=backup-note] >> text=Second copy made.'); assert.match(await win.textContent('[data-testid=backup-copy]'), /Also copied to: .*usb/)
+  assert.deepEqual(fs.readdirSync(path.join(desktop, 'usb')), fs.readdirSync(backups)); await shot('backup'); step('Setup: Back up now, and a second copy to a chosen folder (a USB stick or OneDrive)')
+  await win.click('text=Back to till')
+
   // ----- v0.20.0: auto-lock -----
   await openSetup(); await win.selectOption('[data-testid=auto-lock]', 'after_sale'); await win.click('text=Back to till')
   await scan('5000112637922'); await win.click('.pay.by-cash'); await win.click('.quick >> text=Exact'); await win.click('text=Next customer'); await win.waitForSelector('text=Who is using the till?')
@@ -684,6 +693,16 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   // ----- disconnect -----
   await win.click('button:has-text("Disconnect")'); await win.click('text=Yes, disconnect')
   await win.waitForSelector('text=Connect this till to a shop'); step('disconnect (nothing waiting) returns to the sign-in page')
+
+  // ----- v0.20.0: put a backup back (only possible now that this PC is not connected to a shop) -----
+  fs.writeFileSync(path.join(desktop, 'restore-me.sqlite'), 'this is not a till backup'); await win.click('[data-testid=restore-choose]'); await win.waitForSelector('[data-testid=restore-error] >> text=That file is not a till backup.')
+  fs.copyFileSync(path.join(backups, fs.readdirSync(backups)[0]), path.join(desktop, 'restore-me.sqlite'))
+  await win.click('[data-testid=restore-choose]'); await win.waitForSelector('text=/Corner Test Shop, Till 2, \\d+ sales/'); await shot('restore')
+  assert.equal(await win.locator('[data-testid=restore-go]').isDisabled(), true); await win.fill('[data-testid=restore-word]', 'RESTORE'); await win.click('[data-testid=restore-go]')
+  await win.waitForSelector('text=Who is using the till?', { timeout: 20000 }); assert.match(await win.textContent('.topbar'), /Corner Test Shop.*Till 2/)
+  await win.click('.tiles >> text=Amy'); await pin('123456'); await win.waitForSelector('.sell')
+  assert.match(await sellCola(), /Receipt T2-100001/); assert.ok(fs.readdirSync(profile).some((f) => f.startsWith('till-before-restore-')))
+  step('restore: a file that is not a backup is refused; a real one brings the till back with its staff and its open day, what was there is moved aside, and receipt numbers jump clear of anything sold since')
 
   assert.deepEqual(errors, [], 'page errors: ' + errors.join('; '))
   await app.close()
