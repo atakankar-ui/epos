@@ -14,6 +14,9 @@ import type { Pack } from '../shared/packs'
 import type { QuickButton } from '../shared/buttons'
 import { withReceipt, type SaleDraft, type SaleRecord } from '../shared/sale'
 
+// A record the database refused is tried again at most this often (it used to be every 15 seconds).
+export const RETRY_REFUSED_MS = 5 * 60_000
+
 export class LocalDb {
   private db: DatabaseSync
 
@@ -54,6 +57,17 @@ export class LocalDb {
     // Tills installed before age checks existed have a products table without the age column: add it.
     const columns = this.db.prepare('pragma table_info(products)').all() as Array<{ name: string }>
     if (!columns.some((c) => c.name === 'min_age')) this.db.exec('alter table products add column min_age integer')
+    // v0.20.0: when a refused record was last tried, so it is not tried again every 15 seconds.
+    this.addColumn('sales', 'last_tried_at', 'text')
+    this.addColumn('outbox', 'attempts', 'integer not null default 0')
+    this.addColumn('outbox', 'last_tried_at', 'text')
+  }
+
+  private addColumn(table: 'sales' | 'outbox' | 'products', column: string, type: string): boolean {
+    const columns = this.db.prepare(`pragma table_info(${table})`).all() as Array<{ name: string }>
+    if (columns.some((c) => c.name === column)) return false
+    this.db.exec(`alter table ${table} add column ${column} ${type}`)
+    return true
   }
 
   getMeta(key: string): string | null {
@@ -162,10 +176,15 @@ export class LocalDb {
     })
   }
 
-  pendingSales(limit: number): PendingSale[] {
-    const rows = this.db.prepare(
-      'select id, payload from sales where synced_at is null order by receipt_seq limit ?',
-    ).all(Math.max(1, Math.min(200, Math.floor(limit)))) as Array<{ id: string; payload: string }>
+  // Waiting sales: the ones never refused first, oldest first, then refused ones, least recently tried
+  // first. So a pile of refused sales can never stand in front of good ones. A refused sale is offered
+  // again at most every 5 minutes, unless `force` (someone pressed "Send and update now").
+  pendingSales(limit: number, force = false, now = new Date()): PendingSale[] {
+    const rows = this.db.prepare(`
+      select id, payload from sales
+      where synced_at is null and (last_error is null or ? = 1 or last_tried_at is null or last_tried_at <= ?)
+      order by (last_error is not null), case when last_error is null then receipt_seq end, last_tried_at, receipt_seq limit ?`,
+    ).all(force ? 1 : 0, new Date(now.getTime() - RETRY_REFUSED_MS).toISOString(), Math.max(1, Math.min(200, Math.floor(limit)))) as Array<{ id: string; payload: string }>
     return rows.map((r) => ({ id: r.id, record: JSON.parse(r.payload) as SaleRecord }))
   }
 
@@ -183,8 +202,8 @@ export class LocalDb {
 
   // The database said no. The sale stays here and is tried again; it is never dropped.
   markRefused(id: string, reason: string): void {
-    this.db.prepare('update sales set attempts = attempts + 1, last_error = ? where id = ? and synced_at is null')
-      .run(String(reason).slice(0, 500), id)
+    this.db.prepare('update sales set attempts = attempts + 1, last_error = ?, last_tried_at = ? where id = ? and synced_at is null')
+      .run(String(reason).slice(0, 500), new Date().toISOString(), id)
   }
 
   // ---------- staff ----------
@@ -256,9 +275,19 @@ export class LocalDb {
 
   // Waiting records in the order they happened. Day openings can be asked for on their own:
   // they must reach the database before the sales that belong to them.
-  pendingOther(limit: number, onlyDayOpens = false): PendingOther[] {
-    const rows = this.db.prepare(`select id, kind, payload from outbox where synced_at is null and kind ${onlyDayOpens ? '=' : '<>'} 'day_open' order by seq limit ?`)
-      .all(Math.max(1, Math.min(200, Math.floor(limit)))) as Array<{ id: string; kind: PendingOther['kind']; payload: string }>
+  // Ordered like pendingSales: never-refused first, in the order they happened, then refused ones.
+  // A refund or log entry is never offered while the sale it belongs to is still waiting here, and a
+  // log entry about a refund waits for that refund: the database would only turn them down.
+  pendingOther(limit: number, onlyDayOpens = false, force = false, now = new Date()): PendingOther[] {
+    const rows = this.db.prepare(`
+      select o.id, o.kind, o.payload from outbox o
+      where o.synced_at is null and o.kind ${onlyDayOpens ? '=' : '<>'} 'day_open'
+        and (o.last_error is null or ? = 1 or o.last_tried_at is null or o.last_tried_at <= ?)
+        and not exists (select 1 from sales s where s.synced_at is null and s.id = case o.kind
+          when 'refund' then json_extract(o.payload, '$.refund.sale_id') when 'audit' then json_extract(o.payload, '$.sale_id') end)
+        and not (o.kind = 'audit' and exists (select 1 from outbox r where r.kind = 'refund' and r.synced_at is null and r.id = json_extract(o.payload, '$.refund_id')))
+      order by (o.last_error is not null), case when o.last_error is null then o.seq end, o.last_tried_at, o.seq limit ?`)
+      .all(force ? 1 : 0, new Date(now.getTime() - RETRY_REFUSED_MS).toISOString(), Math.max(1, Math.min(200, Math.floor(limit)))) as Array<{ id: string; kind: PendingOther['kind']; payload: string }>
     return rows.map((r) => ({ id: r.id, kind: r.kind, record: JSON.parse(r.payload) }) as PendingOther)
   }
 
@@ -269,7 +298,7 @@ export class LocalDb {
   }
 
   markOtherRefused(id: string, reason: string): void {
-    this.db.prepare('update outbox set last_error = ? where id = ? and synced_at is null').run(String(reason).slice(0, 500), id)
+    this.db.prepare('update outbox set attempts = attempts + 1, last_error = ?, last_tried_at = ? where id = ? and synced_at is null').run(String(reason).slice(0, 500), new Date().toISOString(), id)
   }
 
   // ---------- trading days ----------

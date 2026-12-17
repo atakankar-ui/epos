@@ -65,8 +65,10 @@ async function ping(binding: Binding): Promise<Failure | null> {
   return error ? classify(error, status) : null
 }
 
-// One pass: send what is waiting, oldest first. Returns where things stand.
-export async function syncOnce(binding: Binding): Promise<SyncStatus> {
+// One pass: send what is waiting. Records never refused go first, oldest first; a refused record is tried
+// again at most every 5 minutes, so it can never hold up the ones behind it. `force` ("Send and update
+// now") tries the refused ones straight away. Returns where things stand.
+export async function syncOnce(binding: Binding, force = false): Promise<SyncStatus> {
   const local = window.till.local
   let link: Link = 'online'
 
@@ -76,13 +78,13 @@ export async function syncOnce(binding: Binding): Promise<SyncStatus> {
     link = navigator.onLine ? 'signin' : 'offline'
   } else {
     // Day openings go first: the database will not take a sale for a day it has not heard of.
-    for (const item of await local.pendingOther(50, true)) {
+    for (const item of await local.pendingOther(50, true, force)) {
       const failure = await sendOther(item)
       if (!failure) await local.markOtherSynced(item.id)
       else if (failure.kind === 'refused') await local.markOtherRefused(item.id, failure.message)
       else { link = failure.kind; break }
     }
-    const waiting = link === 'online' ? await local.pendingSales(50) : []
+    const waiting = link === 'online' ? await local.pendingSales(50, force) : []
     if (waiting.length === 0 && link === 'online') {
       const failure = await ping(binding)
       if (failure) link = failure.kind === 'signin' ? 'signin' : failure.kind === 'offline' ? 'offline' : 'online'
@@ -92,7 +94,7 @@ export async function syncOnce(binding: Binding): Promise<SyncStatus> {
       if (!failure) {
         await local.markSynced(sale.id)
       } else if (failure.kind === 'refused') {
-        await local.markRefused(sale.id, failure.message) // kept, tried again next pass
+        await local.markRefused(sale.id, failure.message) // kept, tried again in 5 minutes
       } else {
         link = failure.kind
         break // no connection or no sign-in: the rest would fail the same way
@@ -101,7 +103,7 @@ export async function syncOnce(binding: Binding): Promise<SyncStatus> {
 
     // Then refunds and audit entries, in the order they happened (a refund needs its sale to be there first).
     if (link === 'online') {
-      for (const item of await local.pendingOther(100)) {
+      for (const item of await local.pendingOther(100, false, force)) {
         const failure = await sendOther(item)
         if (!failure) {
           await local.markOtherSynced(item.id)

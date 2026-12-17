@@ -88,7 +88,7 @@ function registerLocalStorage(): void {
     const record = db.saveSale(draft)
     return { receiptNo: record.sale.receipt_no, saleId: record.sale.id }
   })
-  ipcMain.handle('local:pendingSales', (_e, limit: number) => db.pendingSales(limit))
+  ipcMain.handle('local:pendingSales', (_e, limit: number, force?: boolean) => db.pendingSales(limit, !!force))
   ipcMain.handle('local:markSynced', (_e, id: string) => db.markSynced(id))
   ipcMain.handle('local:markRefused', (_e, id: string, reason: string) => db.markRefused(id, reason))
   ipcMain.handle('local:getStaff', () => db.getStaff())
@@ -101,7 +101,7 @@ function registerLocalStorage(): void {
   ipcMain.handle('local:findSale', (_e, receiptNo: string) => db.findSale(receiptNo))
   ipcMain.handle('local:recentSales', (_e, limit: number) => db.recentSales(limit))
   ipcMain.handle('local:refundedHere', (_e, saleId: string, onlyUnsent: boolean) => db.refundedHere(saleId, !!onlyUnsent))
-  ipcMain.handle('local:pendingOther', (_e, limit: number, onlyDayOpens?: boolean) => db.pendingOther(limit, !!onlyDayOpens))
+  ipcMain.handle('local:pendingOther', (_e, limit: number, onlyDayOpens?: boolean, force?: boolean) => db.pendingOther(limit, !!onlyDayOpens, !!force))
   ipcMain.handle('local:currentDay', () => db.currentDay())
   ipcMain.handle('local:openDay', (_e, input: Parameters<LocalDb['openDay']>[0]) => db.openDay(input))
   ipcMain.handle('local:closeDay', (_e, input: Parameters<LocalDb['closeDay']>[0]) => db.closeDay(input))

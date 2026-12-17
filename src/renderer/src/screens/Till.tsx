@@ -89,7 +89,7 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
     }
     busy.current = true
     try {
-      const next = await syncOnce(binding)
+      const next = await syncOnce(binding, forceProducts)
       setStatus(next)
       if (next.link === 'online' && (forceProducts || Date.now() - lastProducts.current > PRODUCTS_EVERY_MS)) {
         lastProducts.current = Date.now()
