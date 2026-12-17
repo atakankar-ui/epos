@@ -8,7 +8,7 @@ import type { Binding } from '../../../shared/local'
 import { SignInForm } from './SignIn'
 import { signOutQuietly } from './Till'
 import { CardMachineCard, DrawerCard, PrinterCard, ReceiptDetailsCard } from './Hardware'
-import { ScannerCard } from './Equipment'
+import { DisplayCard, ScannerCard } from './Equipment'
 import { StaffCard } from './StaffCard'
 import { OffersCard } from './OffersCard'
 import { AgeCard, ButtonsCard } from './ButtonsCard'
@@ -152,6 +152,7 @@ export function Setup(props: {
       <PrinterCard />
       <DrawerCard />
       <ScannerCard index={props.index} />
+      <DisplayCard />
       <CardMachineCard />
       <ReceiptDetailsCard binding={binding} />
 

@@ -23,6 +23,7 @@ import type { TillTools } from './Till'
 import { Dashboard } from './Dashboard'
 import { flushScan, idleScan, SCAN_IDLE_MS, scanKey, type Scan } from '../../../shared/scanner'
 import type { ScannerSettings } from '../../../shared/hardware'
+import { customerView, type PayProgress } from '../../../shared/customerView'
 
 type Message = { kind: 'info' | 'error'; text: string }
 
@@ -104,6 +105,29 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
   const pendingQty = useRef(1) // how many to add once the price being asked for is typed
   const pendingPrice = useRef<number | undefined>(undefined) // the price on a scale label whose product is being added
   const listRef = useRef<HTMLUListElement>(null)
+
+  // The customer display: what it shows is worked out from the sale, in one place (shared/customerView.ts).
+  const [shopName, setShopName] = useState('')
+  const [progress, setProgress] = useState<PayProgress | null>(null)
+  const [thanks, setThanks] = useState(false)
+  const view = useMemo(() => customerView({ shopName, basket, focusId: selectedId, paying: paying ? progress ?? { method: paying === 'card' ? 'card' : null, givenPence: null, changePence: null, paid: false } : null, thanks }), [basket, paying, progress, selectedId, shopName, thanks])
+  const viewKey = JSON.stringify(view)
+  useEffect(() => {
+    // Fire and forget: a display that is unplugged or slow can never get in the way of the sale.
+    try { void window.till.display.show(JSON.parse(viewKey)).catch(() => undefined) } catch { /* no display, no problem */ }
+  }, [viewKey])
+  useEffect(() => {
+    void window.till.hardware.getShopDetails().then((d) => setShopName(d.name), () => undefined)
+    // Leaving the selling screen (lock, Setup, end of day) puts the display back to "Welcome".
+    return () => { try { void window.till.hardware.getShopDetails().then((d) => window.till.display.show({ kind: 'idle', shopName: d.name })).catch(() => undefined) } catch { /* nothing to do */ } }
+  }, [])
+  useEffect(() => {
+    if (!thanks) return
+    const timer = setTimeout(() => setThanks(false), 6000)
+    return () => clearTimeout(timer)
+  }, [thanks])
+  // Scanning the next customer's first item ends the thank-you at once.
+  useEffect(() => { if (sale.basket.lines.length > 0) setThanks(false) }, [sale.basket.lines.length])
 
   const sums = useMemo(() => totals(basket), [basket])
   const typedPence = keyedPence(entry)
@@ -487,6 +511,8 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
     setEntry('')
     setNeedsPrice(null)
     setPaying(null)
+    setProgress(null)
+    setThanks(true)
     void window.till.local.topProductIds(24).then(setTopIds)
   }
 
@@ -631,7 +657,8 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
         <Tender
           totalPence={sums.totalPence} start={paying} online={online} tillId={tillId} cashbackPence={cashback}
           complete={(tender, saleId) => onPay(basket, tender, saleId, cashback)}
-          onBack={() => { setPaying(null); if (cashback > 0) say('error', 'Card not taken, so nothing was saved. The cashback is still on this sale.') }} onFinished={saleFinished}
+          onProgress={setProgress}
+          onBack={() => { setPaying(null); setProgress(null); if (cashback > 0) say('error', 'Card not taken, so nothing was saved. The cashback is still on this sale.') }} onFinished={saleFinished}
         />
       )}
 

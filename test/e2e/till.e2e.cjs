@@ -136,7 +136,7 @@ function handle(route) {
 let app, win
 const errors = []
 async function launch() {
-  app = await electron.launch({ executablePath: path.join(dir, 'node_modules/electron/dist/electron'), args: ['--no-sandbox', `--user-data-dir=${profile}`, ...(process.env.TILL_SHOT_SCALE ? [`--force-device-scale-factor=${process.env.TILL_SHOT_SCALE}`] : []), dir], cwd: dir, env: { ...process.env, TILL_PRINT_TO_FILE: printJobs, TILL_FAKE_UPDATE: '0.15.0', TILL_FAKE_PORTS: 'COM3,COM7' } })
+  app = await electron.launch({ executablePath: path.join(dir, 'node_modules/electron/dist/electron'), args: ['--no-sandbox', `--user-data-dir=${profile}`, ...(process.env.TILL_SHOT_SCALE ? [`--force-device-scale-factor=${process.env.TILL_SHOT_SCALE}`] : []), dir], cwd: dir, env: { ...process.env, TILL_PRINT_TO_FILE: printJobs, TILL_FAKE_UPDATE: '0.15.0', TILL_FAKE_PORTS: 'COM3,COM7', TILL_FAKE_DISPLAY: '1' } })
   win = await app.firstWindow()
   win.on('pageerror', (e) => errors.push(e.message))
   await win.route('https://gobbuzoypsfbrkayfuod.supabase.co/**', handle)
@@ -613,12 +613,34 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   await win.click('text=Back to till'); await scan('~5000112637922'); await totalIs('£1.49'); await win.click('text=Void sale'); await because('Scanned by mistake'); step('the extra character set in Setup is removed from every scan at the till')
   await openSetup(); await win.fill('[data-testid=scan-prefix]', ''); await win.click('text=Back to till')
 
+  // ----- v0.20.0: the customer display on a second screen -----
+  await openSetup(); await win.waitForSelector('[data-testid=display-kind]')
+  const [cust] = await Promise.all([app.waitForEvent('window'), win.selectOption('[data-testid=display-kind]', 'screen')])
+  await cust.waitForSelector('[data-testid=c-idle]'); assert.match(await cust.textContent('body'), /Corner Shop Ltd.*Welcome/)
+  await win.waitForSelector('text=/Test screen.*chosen for customers/s'); await shot('display-setup')
+  const [ident] = await Promise.all([app.waitForEvent('window'), win.click('[data-testid=display-show-990001]')])
+  await ident.waitForSelector('[data-testid=c-identify]'); assert.match(await ident.textContent('body'), /This is the customer screen/); step('Setup: the customer screen opens on the chosen display and says Welcome; "Show" puts a label on a screen so the right one is picked by looking')
+  await win.click('text=Back to till')
+  await scan('5000112637922'); await scan('5000112637922'); await scan('0012345678905')
+  await cust.waitForFunction(() => document.querySelector('[data-testid=c-total]')?.textContent === '£4.18'); assert.match(await cust.textContent('.c-lines'), /2COLA 500ML£2\.98.*1White Bread 800g£1\.20/)
+  if (shots) await cust.screenshot({ path: path.join(shots, 'customer-item.png') })
+  await win.click('.line >> text=White Bread'); await win.click('text=Void line'); await because('Scanned by mistake'); await cust.waitForFunction(() => document.querySelector('[data-testid=c-total]')?.textContent === '£2.98'); assert.ok(!(await cust.textContent('.c-lines')).includes('White Bread'))
+  await win.click('.topbar >> text=Dashboard'); await win.waitForSelector('[data-testid=dash-figures]'); assert.equal(await cust.textContent('[data-testid=c-total]'), '£2.98'); assert.ok(!/Sales today|drawer|Amy/i.test(await cust.textContent('body'))); await win.click('[data-testid=dash-close]')
+  await win.click('.pay.by-cash'); await cust.waitForSelector('text=To pay'); await win.keyboard.type('500'); await cust.waitForFunction(() => document.querySelector('[data-testid=c-given]')?.textContent === '£5.00')
+  await win.keyboard.press('Enter'); await cust.waitForFunction(() => document.querySelector('[data-testid=c-change]')?.textContent === '£2.02'); await cust.waitForSelector('text=Paid, thank you'); assert.equal(await cust.textContent('[data-testid=c-total]'), '£2.98')
+  if (shots) await cust.screenshot({ path: path.join(shots, 'customer-change.png') })
+  await win.click('text=Next customer'); await saved(); await cust.waitForSelector('[data-testid=c-thanks]')
+  await scan('5000112637922'); await cust.waitForFunction(() => document.querySelector('[data-testid=c-total]')?.textContent === '£1.49'); await win.click('text=Void sale'); await because('Scanned by mistake'); await cust.waitForSelector('[data-testid=c-idle]')
+  step('customer screen: each item and the running total, a void, the cash given and the change, then thank you; nothing from the Dashboard; scans still go to the till')
+  await openSetup(); await win.selectOption('[data-testid=display-kind]', 'off'); for (let i = 0; i < 50 && !cust.isClosed(); i++) await win.waitForTimeout(100); assert.equal(cust.isClosed(), true)
+  await win.click('text=Back to till'); await waitingIs(0); step('customer display switched off again: its window closes and the till carries on')
+
   fs.rmSync(printJobs, { recursive: true, force: true }) // the printer "breaks"
   await scan('5000112637922'); await win.click('.pay.by-cash'); await win.click('.quick >> text=Exact')
   await win.waitForSelector('text=/The sale is saved, but the printer did not respond/'); await shot('printer-failed')
-  await win.click('text=Next customer'); await saved(); assert.match(await message(), /Receipt T2-000016/); await waitingIs(0)
-  assert.equal([...server.rows.sales.values()].find((x) => x.receipt_no === 'T2-000016').day_session_id, [...server.rows.day_sessions.values()][1].id)
-  assert.equal(server.rows.sales.size, 16); step('printer broken: the sale is still saved and sent, and the cashier is told the receipt did not print')
+  await win.click('text=Next customer'); await saved(); assert.match(await message(), /Receipt T2-000017/); await waitingIs(0)
+  assert.equal([...server.rows.sales.values()].find((x) => x.receipt_no === 'T2-000017').day_session_id, [...server.rows.day_sessions.values()][1].id)
+  assert.equal(server.rows.sales.size, 17); step('printer broken: the sale is still saved and sent, and the cashier is told the receipt did not print')
   await openSetup()
 
   // ----- disconnect -----

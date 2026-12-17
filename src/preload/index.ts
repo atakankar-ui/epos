@@ -1,7 +1,7 @@
 // The bridge: the only things the screen is allowed to ask the Windows program for.
 import { contextBridge, ipcRenderer } from 'electron'
 import type { LocalApi } from '../shared/local'
-import type { HardwareApi } from '../shared/hardware'
+import type { DisplayApi, HardwareApi } from '../shared/hardware'
 import type { UpdatesApi } from '../shared/updates'
 
 const local: LocalApi = {
@@ -62,6 +62,14 @@ const hardware: HardwareApi = {
   getShopDetails: () => ipcRenderer.invoke('hardware:getShopDetails'),
 }
 
+const display: DisplayApi = {
+  show: (view) => ipcRenderer.invoke('display:show', view),
+  list: () => ipcRenderer.invoke('display:list'),
+  identify: (displayId) => ipcRenderer.invoke('display:identify', displayId),
+  test: () => ipcRenderer.invoke('display:test'),
+  status: () => ipcRenderer.invoke('display:status'),
+}
+
 const updates: UpdatesApi = {
   status: () => ipcRenderer.invoke('updates:status'),
   check: () => ipcRenderer.invoke('updates:check'),
@@ -72,6 +80,7 @@ const till = {
   appInfo: (): Promise<{ version: string; platform: string }> => ipcRenderer.invoke('app:info'),
   local,
   hardware,
+  display,
   updates,
 }
 

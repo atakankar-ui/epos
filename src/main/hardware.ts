@@ -71,7 +71,7 @@ export async function openDrawer(c: HardwareConfig): Promise<void> {
   }
 }
 
-export function registerHardware(getDb: () => LocalDb, getWindow: () => BrowserWindow | undefined): void {
+export function registerHardware(getDb: () => LocalDb, getWindow: () => BrowserWindow | undefined, onChanged: () => void = () => undefined): void {
   const config = (): HardwareConfig => readHardware(getDb())
   const shop = (): ShopDetails => readShop(getDb())
   const tillName = () => getDb().binding()?.tillName ?? 'Till'
@@ -107,10 +107,11 @@ export function registerHardware(getDb: () => LocalDb, getWindow: () => BrowserW
   }
 
   ipcMain.handle('hardware:getConfig', () => config())
-  ipcMain.handle('hardware:setConfig', (_e, value: unknown) => getDb().setMeta('hardware', JSON.stringify(validHardware(value))))
+  ipcMain.handle('hardware:setConfig', (_e, value: unknown) => { getDb().setMeta('hardware', JSON.stringify(validHardware(value))); onChanged() })
   ipcMain.handle('hardware:patchConfig', (_e, patch: unknown) => {
     const next = validHardware({ ...config(), ...(patch && typeof patch === 'object' ? patch : {}) })
     getDb().setMeta('hardware', JSON.stringify(next))
+    onChanged() // the customer display follows its setting straight away
     return next
   })
   ipcMain.handle('hardware:listPrinters', async () => {

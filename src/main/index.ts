@@ -4,6 +4,7 @@ import { app, BrowserWindow, ipcMain, shell } from 'electron'
 import { join } from 'node:path'
 import { LocalDb } from './db'
 import { registerHardware } from './hardware'
+import { registerDisplay } from './display'
 import type { Binding, ParkedSale } from '../shared/local'
 import type { Product } from '../shared/products'
 import type { SaleDraft } from '../shared/sale'
@@ -38,7 +39,8 @@ function createWindow(): void {
   })
 
   mainWindow = win
-  win.on('closed', () => { if (mainWindow === win) mainWindow = null })
+  // When the till's own window closes, the customer screen goes with it, so the program can end.
+  win.on('closed', () => { if (mainWindow === win) mainWindow = null; customerDisplay?.close() })
 
   win.once('ready-to-show', () => {
     if (app.isPackaged) win.maximize() // an installed till fills the screen; F11 makes it truly full-screen
@@ -71,6 +73,7 @@ ipcMain.handle('app:info', () => ({
 if (!app.requestSingleInstanceLock()) app.quit()
 
 let db: LocalDb
+let customerDisplay: ReturnType<typeof registerDisplay> | null = null
 
 function registerLocalStorage(): void {
   db = new LocalDb(join(app.getPath('userData'), 'till.sqlite'))
@@ -116,7 +119,8 @@ function registerLocalStorage(): void {
   ipcMain.handle('local:setParked', (_e, parked: ParkedSale[]) => db.setParked(Array.isArray(parked) ? parked.slice(0, 20) : []))
   ipcMain.handle('local:markOtherSynced', (_e, id: string) => db.markOtherSynced(id))
   ipcMain.handle('local:markOtherRefused', (_e, id: string, reason: string) => db.markOtherRefused(id, reason))
-  registerHardware(() => db, () => mainWindow ?? undefined)
+  customerDisplay = registerDisplay(() => db, () => mainWindow)
+  registerHardware(() => db, () => mainWindow ?? undefined, () => customerDisplay?.refresh())
 }
 
 void app.whenReady().then(() => {
