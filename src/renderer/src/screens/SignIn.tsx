@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
+import { RestoreBox } from './BackupCard'
 
 export function SignInForm({ onSignedIn, fixedEmail }: { onSignedIn?: () => void; fixedEmail?: string }) {
   const [email, setEmail] = useState(fixedEmail ?? '')
@@ -52,6 +53,7 @@ export function SignIn() {
         <h1>Connect this till to a shop</h1>
         <p className="muted">Sign in with the shop's Retail Aid email and password. You only do this once per till, and it needs internet.</p>
         <SignInForm />
+        <RestoreBox />
       </div>
     </main>
   )

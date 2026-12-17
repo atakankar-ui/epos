@@ -1,0 +1,25 @@
+/* The customer-facing screen: bright, large, readable from a metre away. */
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+body { font-family: Inter, 'Segoe UI', system-ui, -apple-system, Arial, sans-serif; background: #f1f5f9; color: #0f172a; overflow: hidden; cursor: none; user-select: none; }
+.c-centre { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2vh; text-align: center; background: #2563eb; color: #fff; padding: 4vw; }
+.c-centre h1 { font-size: 11vw; margin: 0; letter-spacing: -0.02em; line-height: 1; }
+.c-centre .c-shop { font-size: 4vw; margin: 0; font-weight: 600; opacity: 0.92; }
+.c-identify { background: #16a34a; }
+.c-identify h1 { font-size: 7vw; }
+.c-identify p { font-size: 2.6vw; margin: 0; }
+.c-sale { height: 100%; display: flex; flex-direction: column; }
+.c-head { background: #2563eb; color: #fff; font-size: 3vw; font-weight: 700; padding: 1.6vh 3vw; }
+.c-lines { flex: 1; min-height: 0; overflow: hidden; list-style: none; margin: 0; padding: 2vh 3vw; display: flex; flex-direction: column; justify-content: flex-end; gap: 1.2vh; }
+.c-lines li { display: flex; align-items: baseline; gap: 2vw; font-size: 3.4vw; background: #fff; border: 1px solid #dbe3ee; border-radius: 1.2vw; padding: 1.4vh 2vw; }
+.c-lines li.latest { border-color: #2563eb; background: #eff6ff; font-weight: 700; }
+.c-qty { min-width: 4vw; color: #475569; }
+.c-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.c-amount { font-variant-numeric: tabular-nums; }
+.c-total { background: #fff; border-top: 2px solid #dbe3ee; padding: 2vh 3vw; display: flex; align-items: flex-end; justify-content: space-between; gap: 3vw; }
+.c-total span { font-size: 3vw; color: #475569; padding-bottom: 1.5vh; flex: 1; }
+.c-total div { display: flex; flex-direction: column; align-items: flex-end; }
+.c-total small { font-size: 2.2vw; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #64748b; }
+.c-total b { font-size: 9vw; line-height: 1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.c-total.paying b { font-size: 7vw; }
+.c-change b { color: #15803d; }

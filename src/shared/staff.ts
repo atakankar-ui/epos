@@ -17,6 +17,28 @@ export const toStaff = (r: StaffRow): Staff => ({
 
 export const validPin = (pin: string): boolean => /^\d{4,6}$/.test(pin)
 
+// A PIN being set now. A manager's PIN opens refunds, the drawer and Setup, and its scrambled form can be
+// read by every login in the shop, so new ones must be 6 digits (a 4-digit PIN can be worked back from
+// its hash in seconds). PINs set before v0.20.0 keep working: this is only checked when one is set.
+export const validNewPin = (pin: string, role: Staff['role']): boolean => (role === 'manager' ? /^\d{6}$/.test(pin) : validPin(pin))
+export const pinRule = (role: Staff['role']): string => (role === 'manager' ? "A manager's PIN is 6 digits." : 'A PIN is 4 to 6 digits.')
+
+// ---------- locking the till by itself ----------
+export type AutoLockMode = 'off' | 'after_sale' | 'idle_2' | 'idle_5'
+export const AUTO_LOCK_WORDS: Record<AutoLockMode, string> = {
+  off: 'Never (staff lock it themselves from the Dashboard)',
+  after_sale: 'After every sale',
+  idle_2: 'After 2 minutes with nothing happening',
+  idle_5: 'After 5 minutes with nothing happening',
+}
+export const idleLockMs = (mode: AutoLockMode): number | null => (mode === 'idle_2' ? 2 * 60_000 : mode === 'idle_5' ? 5 * 60_000 : null)
+
+// Should the till sign the cashier out now? Never in the middle of anything.
+export function shouldIdleLock(input: { mode: AutoLockMode; idleMs: number; basketLines: number; paying: boolean; overlay: boolean }): boolean {
+  const limit = idleLockMs(input.mode)
+  return limit !== null && input.idleMs >= limit && input.basketLines === 0 && !input.paying && !input.overlay
+}
+
 const hex = (bytes: Uint8Array): string => [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('')
 
 export function newSalt(): string {

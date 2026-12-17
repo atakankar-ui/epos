@@ -39,6 +39,7 @@ export type LocalState = {
   waiting: number // sales saved here, not yet sent to the database
   refused: number // of those, how many the database turned down on the last try
   lastRefusal: string | null
+  lastSentAt: string | null // when anything last reached the shop's database
 }
 
 export type PendingSale = { id: string; record: SaleRecord }
@@ -58,7 +59,8 @@ export type LocalApi = {
   replaceProducts(products: Product[]): Promise<void>
   upsertProduct(product: Product): Promise<void> // one product added or changed at the till
   saveSale(draft: SaleDraft): Promise<{ receiptNo: string; saleId: string }>
-  pendingSales(limit: number): Promise<PendingSale[]>
+  // force = also offer records refused in the last 5 minutes ("Send and update now")
+  pendingSales(limit: number, force?: boolean): Promise<PendingSale[]>
   markSynced(id: string): Promise<void>
   markRefused(id: string, reason: string): Promise<void>
   // staff, refunds and the audit trail
@@ -69,7 +71,7 @@ export type LocalApi = {
   findSale(receiptNo: string): Promise<SaleRecord | null>
   recentSales(limit: number): Promise<SaleRecord[]>
   refundedHere(saleId: string, onlyUnsent: boolean): Promise<Refunded>
-  pendingOther(limit: number, onlyDayOpens?: boolean): Promise<PendingOther[]>
+  pendingOther(limit: number, onlyDayOpens?: boolean, force?: boolean): Promise<PendingOther[]>
   markOtherSynced(id: string): Promise<void>
   markOtherRefused(id: string, reason: string): Promise<void>
   // trading days and reports

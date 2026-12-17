@@ -1,8 +1,10 @@
 // The bridge: the only things the screen is allowed to ask the Windows program for.
 import { contextBridge, ipcRenderer } from 'electron'
 import type { LocalApi } from '../shared/local'
-import type { HardwareApi } from '../shared/hardware'
+import type { DisplayApi, HardwareApi } from '../shared/hardware'
 import type { UpdatesApi } from '../shared/updates'
+import type { EquipmentApi } from '../shared/equipment'
+import type { BackupApi } from '../shared/backup'
 
 const local: LocalApi = {
   getState: () => ipcRenderer.invoke('local:getState'),
@@ -11,7 +13,7 @@ const local: LocalApi = {
   getProducts: () => ipcRenderer.invoke('local:getProducts'),
   replaceProducts: (products) => ipcRenderer.invoke('local:replaceProducts', products),
   saveSale: (draft) => ipcRenderer.invoke('local:saveSale', draft),
-  pendingSales: (limit) => ipcRenderer.invoke('local:pendingSales', limit),
+  pendingSales: (limit, force) => ipcRenderer.invoke('local:pendingSales', limit, force),
   markSynced: (id) => ipcRenderer.invoke('local:markSynced', id),
   markRefused: (id, reason) => ipcRenderer.invoke('local:markRefused', id, reason),
   getStaff: () => ipcRenderer.invoke('local:getStaff'),
@@ -21,7 +23,7 @@ const local: LocalApi = {
   findSale: (receiptNo) => ipcRenderer.invoke('local:findSale', receiptNo),
   recentSales: (limit) => ipcRenderer.invoke('local:recentSales', limit),
   refundedHere: (saleId, onlyUnsent) => ipcRenderer.invoke('local:refundedHere', saleId, onlyUnsent),
-  pendingOther: (limit, onlyDayOpens) => ipcRenderer.invoke('local:pendingOther', limit, onlyDayOpens),
+  pendingOther: (limit, onlyDayOpens, force) => ipcRenderer.invoke('local:pendingOther', limit, onlyDayOpens, force),
   currentDay: () => ipcRenderer.invoke('local:currentDay'),
   openDay: (input) => ipcRenderer.invoke('local:openDay', input),
   closeDay: (input) => ipcRenderer.invoke('local:closeDay', input),
@@ -46,6 +48,8 @@ const local: LocalApi = {
 const hardware: HardwareApi = {
   getConfig: () => ipcRenderer.invoke('hardware:getConfig'),
   setConfig: (config) => ipcRenderer.invoke('hardware:setConfig', config),
+  patchConfig: (patch) => ipcRenderer.invoke('hardware:patchConfig', patch),
+  listPorts: () => ipcRenderer.invoke('hardware:listPorts'),
   listPrinters: () => ipcRenderer.invoke('hardware:listPrinters'),
   afterSale: (saleId) => ipcRenderer.invoke('hardware:afterSale', saleId),
   printReceipt: (saleId, copy, gift) => ipcRenderer.invoke('hardware:printReceipt', saleId, copy, gift),
@@ -60,6 +64,29 @@ const hardware: HardwareApi = {
   getShopDetails: () => ipcRenderer.invoke('hardware:getShopDetails'),
 }
 
+const display: DisplayApi = {
+  show: (view) => ipcRenderer.invoke('display:show', view),
+  list: () => ipcRenderer.invoke('display:list'),
+  identify: (displayId) => ipcRenderer.invoke('display:identify', displayId),
+  test: () => ipcRenderer.invoke('display:test'),
+  status: () => ipcRenderer.invoke('display:status'),
+}
+
+const equipment: EquipmentApi = {
+  get: () => ipcRenderer.invoke('equipment:get'),
+  save: (check) => ipcRenderer.invoke('equipment:save', check),
+  report: (link) => ipcRenderer.invoke('equipment:report', link),
+  saveReport: (link) => ipcRenderer.invoke('equipment:saveReport', link),
+}
+
+const backup: BackupApi = {
+  status: () => ipcRenderer.invoke('backup:status'),
+  now: () => ipcRenderer.invoke('backup:now'),
+  chooseCopy: (clear) => ipcRenderer.invoke('backup:chooseCopy', clear),
+  pickRestore: () => ipcRenderer.invoke('backup:pickRestore'),
+  restore: (file, typed) => ipcRenderer.invoke('backup:restore', file, typed),
+}
+
 const updates: UpdatesApi = {
   status: () => ipcRenderer.invoke('updates:status'),
   check: () => ipcRenderer.invoke('updates:check'),
@@ -70,6 +97,9 @@ const till = {
   appInfo: (): Promise<{ version: string; platform: string }> => ipcRenderer.invoke('app:info'),
   local,
   hardware,
+  display,
+  equipment,
+  backup,
   updates,
 }
 

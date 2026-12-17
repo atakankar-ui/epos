@@ -34,7 +34,7 @@ afterEach(() => {
 
 describe('local storage', () => {
   it('starts empty and unconnected', () => {
-    expect(db.getState()).toEqual({ binding: null, productCount: 0, productsSyncedAt: null, waiting: 0, refused: 0, lastRefusal: null })
+    expect(db.getState()).toEqual({ binding: null, productCount: 0, productsSyncedAt: null, waiting: 0, refused: 0, lastRefusal: null, lastSentAt: null })
     expect(() => db.saveSale(draft())).toThrow(/not connected/)
   })
 
@@ -86,7 +86,9 @@ describe('local storage', () => {
     const a = db.saveSale(draft())
     db.markRefused(a.sale.id, 'new row violates row-level security policy')
     expect(db.getState()).toMatchObject({ waiting: 1, refused: 1, lastRefusal: 'new row violates row-level security policy' })
-    expect(db.pendingSales(10)).toHaveLength(1)
+    expect(db.pendingSales(10)).toHaveLength(0) // just tried: not again for 5 minutes
+    expect(db.pendingSales(10, true)).toHaveLength(1) // unless someone presses "Send and update now"
+    expect(db.pendingSales(10, false, new Date(Date.now() + 5 * 60_000 + 1000))).toHaveLength(1) // or 5 minutes pass
     db.markSynced(a.sale.id)
     expect(db.getState()).toMatchObject({ waiting: 0, refused: 0, lastRefusal: null })
   })

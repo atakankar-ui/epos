@@ -4,6 +4,9 @@ import { app, BrowserWindow, ipcMain, shell } from 'electron'
 import { join } from 'node:path'
 import { LocalDb } from './db'
 import { registerHardware } from './hardware'
+import { registerDisplay } from './display'
+import { registerEquipment } from './equipment'
+import { registerBackup } from './backup'
 import type { Binding, ParkedSale } from '../shared/local'
 import type { Product } from '../shared/products'
 import type { SaleDraft } from '../shared/sale'
@@ -14,6 +17,9 @@ import type { Offer } from '../shared/offers'
 import type { QuickButton } from '../shared/buttons'
 import type { Pack } from '../shared/packs'
 import { registerUpdates } from './updater'
+import { startWindowsHelper, stopWindowsHelper } from './printer'
+
+let mainWindow: BrowserWindow | null = null
 
 function createWindow(): void {
   const win = new BrowserWindow({
@@ -33,6 +39,10 @@ function createWindow(): void {
       sandbox: true,
     },
   })
+
+  mainWindow = win
+  // When the till's own window closes, the customer screen goes with it, so the program can end.
+  win.on('closed', () => { if (mainWindow === win) mainWindow = null; customerDisplay?.close() })
 
   win.once('ready-to-show', () => {
     if (app.isPackaged) win.maximize() // an installed till fills the screen; F11 makes it truly full-screen
@@ -65,9 +75,13 @@ ipcMain.handle('app:info', () => ({
 if (!app.requestSingleInstanceLock()) app.quit()
 
 let db: LocalDb
+let customerDisplay: ReturnType<typeof registerDisplay> | null = null
 
 function registerLocalStorage(): void {
-  db = new LocalDb(join(app.getPath('userData'), 'till.sqlite'))
+  const file = join(app.getPath('userData'), 'till.sqlite')
+  db = new LocalDb(file)
+  // Putting a backup back: close the file, swap it, open it again. Everything else asks for `db` afresh each time.
+  const backups = registerBackup(() => db, (swap) => { db.close(); try { swap() } finally { db = new LocalDb(file) } }, () => mainWindow)
   ipcMain.handle('local:getState', () => db.getState())
   ipcMain.handle('local:bind', (_e, binding: Binding) => db.bind(binding))
   ipcMain.handle('local:unbind', () => db.unbind())
@@ -78,7 +92,7 @@ function registerLocalStorage(): void {
     const record = db.saveSale(draft)
     return { receiptNo: record.sale.receipt_no, saleId: record.sale.id }
   })
-  ipcMain.handle('local:pendingSales', (_e, limit: number) => db.pendingSales(limit))
+  ipcMain.handle('local:pendingSales', (_e, limit: number, force?: boolean) => db.pendingSales(limit, !!force))
   ipcMain.handle('local:markSynced', (_e, id: string) => db.markSynced(id))
   ipcMain.handle('local:markRefused', (_e, id: string, reason: string) => db.markRefused(id, reason))
   ipcMain.handle('local:getStaff', () => db.getStaff())
@@ -91,10 +105,14 @@ function registerLocalStorage(): void {
   ipcMain.handle('local:findSale', (_e, receiptNo: string) => db.findSale(receiptNo))
   ipcMain.handle('local:recentSales', (_e, limit: number) => db.recentSales(limit))
   ipcMain.handle('local:refundedHere', (_e, saleId: string, onlyUnsent: boolean) => db.refundedHere(saleId, !!onlyUnsent))
-  ipcMain.handle('local:pendingOther', (_e, limit: number, onlyDayOpens?: boolean) => db.pendingOther(limit, !!onlyDayOpens))
+  ipcMain.handle('local:pendingOther', (_e, limit: number, onlyDayOpens?: boolean, force?: boolean) => db.pendingOther(limit, !!onlyDayOpens, !!force))
   ipcMain.handle('local:currentDay', () => db.currentDay())
   ipcMain.handle('local:openDay', (_e, input: Parameters<LocalDb['openDay']>[0]) => db.openDay(input))
-  ipcMain.handle('local:closeDay', (_e, input: Parameters<LocalDb['closeDay']>[0]) => db.closeDay(input))
+  ipcMain.handle('local:closeDay', (_e, input: Parameters<LocalDb['closeDay']>[0]) => {
+    const day = db.closeDay(input)
+    setImmediate(() => backups.afterZ()) // after the Z report is safely saved, never before
+    return day
+  })
   ipcMain.handle('local:dayData', (_e, dayId: string) => db.dayData(dayId))
   ipcMain.handle('local:listDays', (_e, limit: number) => db.listDays(limit))
   ipcMain.handle('local:topProductIds', (_e, limit: number) => db.topProductIds(limit))
@@ -110,20 +128,23 @@ function registerLocalStorage(): void {
   ipcMain.handle('local:setParked', (_e, parked: ParkedSale[]) => db.setParked(Array.isArray(parked) ? parked.slice(0, 20) : []))
   ipcMain.handle('local:markOtherSynced', (_e, id: string) => db.markOtherSynced(id))
   ipcMain.handle('local:markOtherRefused', (_e, id: string, reason: string) => db.markOtherRefused(id, reason))
-  registerHardware(db, () => BrowserWindow.getAllWindows()[0])
+  registerEquipment(() => db)
+  customerDisplay = registerDisplay(() => db, () => mainWindow)
+  registerHardware(() => db, () => mainWindow ?? undefined, () => customerDisplay?.refresh())
 }
 
 void app.whenReady().then(() => {
   registerLocalStorage()
+  startWindowsHelper(join(app.getPath('userData'), 'helper'))
   registerUpdates()
   createWindow()
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    if (!mainWindow) createWindow()
   })
 })
 
-app.on('second-instance', () => BrowserWindow.getAllWindows()[0]?.focus())
-app.on('will-quit', () => db?.close())
+app.on('second-instance', () => mainWindow?.focus())
+app.on('will-quit', () => { stopWindowsHelper(); db?.close() })
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()

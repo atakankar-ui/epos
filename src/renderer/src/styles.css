@@ -307,3 +307,85 @@ input:focus-visible, button:focus-visible, select:focus-visible, textarea:focus-
 .dash-tile:active { background: var(--brand-soft); border-color: var(--brand); }
 .dash-foot { display: flex; }
 .dash-foot button { flex: 1; text-align: left; background: #fff; }
+
+/* v0.20.0: equipment cards in Setup */
+.faults { margin: 0; padding-left: 18px; font-size: 0.85rem; display: grid; gap: 4px; }
+.faults b { color: var(--text, #0f172a); }
+.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.three select, .add-offer select { width: 100%; min-width: 0; }
+
+/* The equipment check: one step per screen, big buttons */
+.tender.check { width: min(760px, 100%); max-height: 100%; overflow-y: auto; gap: 12px; }
+.check .big { font-size: 1.2rem; margin: 4px 0; }
+.check-do { min-height: 68px; font-size: 1.15rem; font-weight: 700; background: var(--brand-soft); border-color: var(--brand); color: var(--brand); }
+.check-answers { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.check-answers button { min-height: 68px; font-size: 1.05rem; }
+.check-skip { min-height: 60px; }
+.check-help { background: #fffbeb; border: 1px solid #fcd34d; border-radius: 12px; padding: 12px 14px; display: grid; gap: 8px; }
+.check-help p { margin: 0; }
+.check-list { margin: 0; padding-left: 22px; display: grid; gap: 6px; font-size: 1.05rem; }
+.check .paper { max-height: 300px; overflow-y: auto; }
+.check-card { border: 2px solid var(--brand); }
+.gate-note { background: #fffbeb; border-color: #fcd34d; color: #92400e; font-size: 0.9rem; min-height: 48px; }
+.top-notice { margin: 8px 10px 0; }
+.restore { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); display: grid; gap: 10px; text-align: left; }
+.restore p { margin: 0; }
+.figure.wide { grid-column: 1 / -1; flex-direction: row; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.figure.wide span { white-space: normal; font-size: 0.8rem; }
+
+/* =====================================================================
+   v0.20.0: the payment, sign-in, staff gate, Start the day, Setup and report pages, matched to the
+   Dashboard: a soft grey sheet, white panels with small capital headings, and flat tiles to press.
+   Looks only: nothing here changes what a page does.
+   ===================================================================== */
+.tender { background: var(--bg); border: 0; border-radius: 16px; padding: 18px 20px; gap: 14px; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.25); }
+.tender-top { gap: 16px; }
+.tender-top h2 { margin: 0; font-size: 1.5rem; }
+.tender-top > button, .tender-top .row3 button { min-height: 52px; }
+.tender-top .muted { font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }
+.tender-body { gap: 12px; }
+.tender-body section { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; }
+.tender-body h2 { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.tender .entry { background: var(--bg); }
+.tender .key { border-radius: 10px; font-size: 1.3rem; }
+.tender .key.clear { font-size: 1rem; }
+.tender .quick button, .tender .split button { background: var(--bg); border-radius: 12px; box-shadow: none; }
+.tender .quick .tab.on { background: var(--brand); color: #fff; }
+.tender.done { background: #fff; }
+.tender.approval > h2, .tender.approval .tender-top h2 { font-size: 1.5rem; margin: 0; }
+.reasons button, .approval .tiles button, .gate .tiles button, .tender .results button { min-height: 68px; border-radius: 12px; box-shadow: none; text-align: left; align-items: flex-start; justify-content: center; padding: 10px 14px; font-size: 1.05rem; }
+.tender .results button { align-items: center; justify-content: space-between; }
+.approval .tiles small, .gate .tiles small, .reasons small { font-size: 0.78rem; font-weight: 500; color: var(--muted); }
+.tender .paper, .check .paper { background: #fff; border-radius: 14px; }
+.tender > .good, .tender > .error, .tender > p.muted { margin: 0; }
+.tender .refund-line, .tender .staff li { border-radius: 12px; }
+
+/* the pages that stand alone: sign-in, "Who is using the till?", Start the day */
+.centre .card { border-radius: 16px; padding: 22px 24px; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.12); }
+.centre .card h1 { font-size: 1.5rem; margin: 0; }
+.gate .tiles button { background: var(--bg); }
+.gate .entry { background: var(--bg); }
+.gate .key, .pinpad .key { border-radius: 10px; font-size: 1.3rem; }
+.gate > button:not(.primary):not(.gate-note) { background: var(--bg); box-shadow: none; }
+
+/* Setup: the same width and panels as the Dashboard */
+.page { padding: 18px 20px; gap: 14px; align-items: center; }
+.page > * { width: min(1120px, 100%); }
+.page .bar h1 { font-size: 1.5rem; margin: 0; }
+.page .bar p { margin: 0; }
+.page .bar .primary { min-height: 52px; font-size: 1rem; }
+.card.wide { width: min(1120px, 100%); border-radius: 14px; padding: 16px 18px; gap: 12px; box-shadow: none; }
+.card.wide > h2 { margin: 0; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.card.wide .staff li, .card.wide .results button { background: var(--bg); border-radius: 12px; box-shadow: none; }
+.card.wide .bar-buttons { flex-wrap: wrap; }
+.card.wide > p { margin: 0; }
+.check-card > h2 { color: var(--brand); }
+/* Start the day must fit a 768-high till screen without scrolling, even with the update note showing. */
+.till > .centre { padding: 12px; }
+.gate { gap: 10px; }
+.gate .keys { grid-auto-rows: 48px; }
+.gate .take { min-height: 56px; }
+.gate .entry { padding: 4px 16px; }
+.gate .update-ready { grid-template-columns: 1fr auto; align-items: center; padding: 8px 12px; font-size: 0.85rem; }
+.gate .update-ready .primary { min-height: 48px; font-size: 1rem; }
+.gate > p.muted { font-size: 0.85rem; margin: 0; }

@@ -7,7 +7,10 @@ import type { SyncStatus } from '../lib/sync'
 import type { Binding } from '../../../shared/local'
 import { SignInForm } from './SignIn'
 import { signOutQuietly } from './Till'
-import { PrinterCard, ReceiptDetailsCard } from './Hardware'
+import { CardMachineCard, DrawerCard, LockCard, PrinterCard, ReceiptDetailsCard } from './Hardware'
+import { DisplayCard, NoVatCard, ScannerCard } from './Equipment'
+import { EquipmentCheckCard } from './EquipmentCheck'
+import { BackupCard } from './BackupCard'
 import { StaffCard } from './StaffCard'
 import { OffersCard } from './OffersCard'
 import { AgeCard, ButtonsCard } from './ButtonsCard'
@@ -36,6 +39,7 @@ export function Setup(props: {
   buttons: QuickButton[]
   packs: Pack[]
   index: ProductIndex | null
+  startCheck?: boolean // opened from the "Equipment not checked yet" note: go straight into the check
   onBack: () => void
   onSync: () => Promise<void>
   onDisconnected: () => void
@@ -93,6 +97,8 @@ export function Setup(props: {
 
       {error && <p className="error" role="alert">{error}</p>}
 
+      <EquipmentCheckCard link={status.link} waiting={status.waiting} index={props.index} autoStart={props.startCheck} />
+
       <section className="card wide">
         <h2>Connection</h2>
         <ul className="checks">
@@ -143,13 +149,20 @@ export function Setup(props: {
       )}
 
       <StaffCard binding={binding} staff={props.staff} online={status.link === 'online'} onChanged={() => props.onSync()} />
+      <LockCard hasStaff={props.staff.some((s) => s.active && s.pinHash)} />
       <ButtonsCard binding={binding} buttons={props.buttons} index={props.index} online={status.link === 'online'} onChanged={() => props.onSync()} />
       <AgeCard binding={binding} index={props.index} online={status.link === 'online'} onChanged={() => props.onSync()} />
       <OffersCard binding={binding} offers={props.offers} index={props.index} online={status.link === 'online'} onChanged={() => props.onSync()} />
       <PacksCard binding={binding} packs={props.packs} index={props.index} online={status.link === 'online'} onChanged={() => props.onSync()} />
       <ScaleCard index={props.index} />
       <PrinterCard />
+      <DrawerCard />
+      <ScannerCard index={props.index} />
+      <DisplayCard />
+      <CardMachineCard />
       <ReceiptDetailsCard binding={binding} />
+
+      <NoVatCard binding={binding} index={props.index} online={status.link === 'online' && !wrongShop} onChanged={() => props.onSync()} />
 
       {checks && (
         <section className="card wide">
@@ -168,6 +181,7 @@ export function Setup(props: {
         </section>
       )}
 
+      <BackupCard />
       <UpdateCard waiting={status.waiting} />
 
       <section className="card wide">

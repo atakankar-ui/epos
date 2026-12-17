@@ -17,7 +17,7 @@ import { buildIndex, type ProductIndex } from '../../../shared/products'
 import { buildSale, type Tender } from '../../../shared/sale'
 import { buildLooseRefund } from '../../../shared/refund'
 import { auditRow, type AuditAction } from '../../../shared/audit'
-import { activeStaff, type Staff } from '../../../shared/staff'
+import { activeStaff, managers, type Staff } from '../../../shared/staff'
 import type { Basket } from '../../../shared/basket'
 import type { Binding } from '../../../shared/local'
 import { Selling } from './Selling'
@@ -51,6 +51,8 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
   const [productsAt, setProductsAt] = useState<string | null>(null)
   const [wrongShop, setWrongShop] = useState(false)
   const [setup, setSetup] = useState(false)
+  const [startCheck, setStartCheck] = useState(false) // Setup was opened to run the equipment check
+  const [equipmentChecked, setEquipmentChecked] = useState<boolean | undefined>(undefined)
   const [staff, setStaff] = useState<Staff[]>([])
   const [offers, setOffers] = useState<Offer[]>([])
   const [buttons, setButtons] = useState<QuickButton[]>([])
@@ -63,9 +65,7 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
   const [menu, setMenu] = useState(false)
   const [receipts, setReceipts] = useState(false)
   const [day, setDay] = useState<DayInfo | null | undefined>(undefined) // undefined = not read yet
-  const busy = useRef(false)
-  const again = useRef(false)
-  const syncRef = useRef<() => Promise<void>>(async () => undefined)
+  const syncRef = useRef<(forceProducts?: boolean) => Promise<void>>(async () => undefined)
   const lastProducts = useRef(0)
 
   const loadLocal = useCallback(async () => {
@@ -80,14 +80,9 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
   }, [])
 
   // One round: send waiting sales, and now and then fetch fresh prices, staff and receipt details.
-  const sync = useCallback(async (forceProducts = false) => {
-    if (busy.current) {
-      again.current = true // something new to send arrived mid-round: go round once more straight after
-      return
-    }
-    busy.current = true
+  const round = useCallback(async (forceProducts: boolean) => {
     try {
-      const next = await syncOnce(binding)
+      const next = await syncOnce(binding, forceProducts)
       setStatus(next)
       if (next.link === 'online' && (forceProducts || Date.now() - lastProducts.current > PRODUCTS_EVERY_MS)) {
         lastProducts.current = Date.now()
@@ -104,14 +99,30 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
       }
     } catch {
       // A failed round changes nothing on this PC; the next round tries again.
-    } finally {
-      busy.current = false
-      if (again.current) {
-        again.current = false
-        void syncRef.current()
-      }
     }
   }, [binding, loadLocal])
+
+  // Rounds never overlap. A call that arrives while one is running waits for it and then gets a round
+  // of its own, so whoever asked (Setup saving a button, say) is only told "done" once what they changed
+  // has really been fetched. Before v0.20.0 such a call returned at once, and the till could show the
+  // old button order for a moment.
+  const running = useRef<Promise<void> | null>(null)
+  const queued = useRef<{ promise: Promise<void>; force: boolean } | null>(null)
+  const sync = useCallback((forceProducts = false): Promise<void> => {
+    if (!running.current) {
+      const mine: Promise<void> = round(forceProducts).finally(() => { if (running.current === mine) running.current = null })
+      running.current = mine
+      return mine
+    }
+    if (queued.current) {
+      if (forceProducts) queued.current.force = true
+      return queued.current.promise
+    }
+    const next = { force: forceProducts, promise: Promise.resolve() }
+    next.promise = running.current.then(() => { queued.current = null; return syncRef.current(next.force) })
+    queued.current = next
+    return next.promise
+  }, [round])
   syncRef.current = sync
 
   useEffect(() => {
@@ -126,6 +137,11 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
       window.removeEventListener('offline', kick)
     }
   }, [loadLocal, sync])
+
+  // Has the equipment check ever been finished on this PC? Asked at the start and after each visit to Setup.
+  useEffect(() => {
+    if (!setup) void window.till.equipment.get().then((check) => setEquipmentChecked(check.completedAt !== null), () => undefined)
+  }, [setup])
 
   // Has a newer version of the till been downloaded? Asked once a minute; it never interrupts a sale.
   useEffect(() => {
@@ -152,6 +168,25 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
       void sync()
     },
   }), [binding, current, staff, sync])
+
+  // Setup can change the printer, switch cards off, add managers and disconnect the till, so once the
+  // shop has a manager, opening it needs a manager's PIN and is written to the log first.
+  const [notice, setNotice] = useState<string | null>(null)
+  const openSetup = useCallback(async (forCheck = false) => {
+    setNotice(null)
+    if (managers(staff).length > 0) {
+      const answer = await tools.ask({ title: 'Open Setup', manager: true, reasons: [] })
+      if (!answer) return
+      try {
+        await tools.log({ action: 'setup_opened', reason: null, approvedBy: answer.approvedBy })
+      } catch (err) {
+        return setNotice(`Setup was not opened: it could not be written to the log (${(err as Error).message}).`)
+      }
+    }
+    setMenu(false)
+    setStartCheck(forCheck)
+    setSetup(true)
+  }, [staff, tools])
 
   // Save the sale on this PC first. Only then is it "done"; sending happens after.
   const completeSale = useCallback(async (basket: Basket, tender: Tender | Tender[], saleId?: string, cashbackPence = 0) => {
@@ -210,7 +245,7 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
     return (
       <Setup
         binding={binding} status={status} productsAt={productsAt} wrongShop={wrongShop} staff={staff} offers={offers} buttons={buttons} packs={packs} index={index}
-        onBack={() => setSetup(false)} onSync={() => sync(true)} onDisconnected={onDisconnected}
+        startCheck={startCheck} onBack={() => { setSetup(false); setStartCheck(false) }} onSync={() => sync(true)} onDisconnected={onDisconnected}
       />
     )
   }
@@ -236,21 +271,22 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
         <span className={`link ${status.link}`} data-testid="link"><i />{linkText}</span>
         {selling
           ? <button className="small-btn" onClick={() => setMenu(true)}>Dashboard</button>
-          : <button className="small-btn" onClick={() => setSetup(true)}>Setup</button>}
+          : <button className="small-btn" onClick={() => void openSetup()}>Setup</button>}
       </header>
 
+      {notice && <p className="error top-notice" role="alert">{notice}</p>}
       {!index ? (
         <main className="centre muted"><p className="big">Opening…</p></main>
       ) : locked ? (
         <StaffGate staff={staff} onSignedIn={setCurrent} />
       ) : !day ? (
-        <StartDay tools={tools} onStarted={(d) => { setDay(d); setStatus((s) => ({ ...s, waiting: s.waiting + 1 })); void sync() }} onReports={() => setReporting(true)} update={update} />
+        <StartDay tools={tools} onStarted={(d) => { setDay(d); setStatus((s) => ({ ...s, waiting: s.waiting + 1 })); void sync() }} onReports={() => setReporting(true)} update={update} equipmentChecked={equipmentChecked} onEquipment={() => void openSetup(true)} />
       ) : (
         <Selling
           index={index} offers={offers} buttons={buttons} packs={packs} onSavePack={savePack} tillName={binding.tillName} onPay={completeSale} onLooseRefund={looseRefund} onSaveProduct={saveProduct} onReceipts={() => setReceipts(true)} online={status.link === 'online'} tillId={binding.tillId}
           tools={tools} blocked={!!asking || refunding || reporting || receipts}
           onRefund={() => setRefunding(true)} onReports={() => setReporting(true)}
-          onSetup={() => setSetup(true)} dayId={day.id} who={current?.name ?? null} seeFigures={!current || current.role === 'manager'} waiting={status.waiting} menu={menu} setMenu={setMenu} onLock={current ? () => setCurrent(null) : undefined}
+          onSetup={() => void openSetup()} dayId={day.id} who={current?.name ?? null} seeFigures={!current || current.role === 'manager'} waiting={status.waiting} menu={menu} setMenu={setMenu} onLock={current ? () => setCurrent(null) : undefined}
         />
       )}
 

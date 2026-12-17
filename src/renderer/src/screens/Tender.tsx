@@ -2,6 +2,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { cashSuggestions, formatPence, keyedPence } from '../../../shared/money'
 import type { Tender as TenderType } from '../../../shared/sale'
+import { failureWords } from '../../../shared/hardware'
+import type { PayProgress } from '../../../shared/customerView'
 
 const KEYS = ['7', '8', '9', '4', '5', '6', '1', '2', '3', '0', '00', 'C']
 
@@ -17,6 +19,8 @@ export function Tender(props: {
   cashbackPence?: number // cash to hand over on top: the card machine takes the total plus this
   // Saves the sale on this PC. Returns its receipt number.
   complete: (tender: TenderType[], saleId?: string) => Promise<{ receiptNo: string; saleId: string }>
+  // Tells the customer display where the payment has got to. It never affects the payment.
+  onProgress?: (progress: PayProgress) => void
   onBack: () => void // nothing was paid: back to the basket
   onFinished: (done: Done & { summary: string }) => void // paid and saved: next customer
 }) {
@@ -41,11 +45,22 @@ export function Tender(props: {
   const failure = (err: unknown) => (err as Error).message.replace(/^Error invoking remote method '[^']+': Error: /, '')
   const describe = (list: Part[]) => list.map((part) => `${formatPence(part.amountPence)} ${part.method}`).join(' + ')
 
+  // What the customer may see: the cash handed over and the change. Never the cashback hand-over.
+  const onProgress = props.onProgress
+  const progressKey = done ? `done:${done.method}:${done.changePence}` : cardAmount !== null ? 'card' : `cash:${given}`
+  useEffect(() => {
+    if (!onProgress) return
+    if (done) onProgress({ method: done.method, givenPence: null, changePence: done.method === 'cash' ? done.changePence : null, paid: true })
+    else if (cardAmount !== null) onProgress({ method: 'card', givenPence: null, changePence: null, paid: false })
+    else onProgress({ method: given > 0 ? 'cash' : null, givenPence: given > 0 ? given : null, changePence: given > 0 && given >= duePence ? given - duePence : null, paid: false })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [progressKey, onProgress])
+
   // The sale is already saved. Now open the drawer (cash) and print, without ever blocking the till.
   async function finish(next: Done & { summary: string }) {
     setDone(next)
     const result = await window.till.hardware.afterSale(next.saleId)
-    if (!result.ok) setPrintNote({ ok: false, text: `The sale is saved, but the printer did not respond: ${result.message}` })
+    if (!result.ok) setPrintNote({ ok: false, text: `The sale is saved, but ${failureWords(result)}` })
     else if (result.printed) setPrintNote({ ok: true, text: 'Receipt printed.' })
   }
 

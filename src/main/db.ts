@@ -3,6 +3,8 @@
 // here. A sale is written to this file BEFORE anything else happens, so a power cut or
 // lost connection cannot lose it.
 import { DatabaseSync } from 'node:sqlite'
+import { mkdirSync, readdirSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Product } from '../shared/products'
 import type { Binding, DayCloseRow, DayData, DayOpenRow, LocalState, ParkedSale, PendingOther, PendingSale } from '../shared/local'
 import type { DayInfo, Report } from '../shared/report'
@@ -14,11 +16,17 @@ import type { Pack } from '../shared/packs'
 import type { QuickButton } from '../shared/buttons'
 import { withReceipt, type SaleDraft, type SaleRecord } from '../shared/sale'
 
+// A record the database refused is tried again at most this often (it used to be every 15 seconds).
+export const RETRY_REFUSED_MS = 5 * 60_000
+
+export const BACKUP_NAME = /^till-\d{4}-\d{2}-\d{2}\.sqlite$/
+
 export class LocalDb {
   private db: DatabaseSync
 
-  constructor(file: string) {
-    this.db = new DatabaseSync(file)
+  constructor(file: string, options: { readOnly?: boolean } = {}) {
+    this.db = new DatabaseSync(file, options.readOnly ? { readOnly: true } : {})
+    if (options.readOnly) return // looking inside a backup: change nothing
     // WAL + FULL: once a save returns, it is on the disk.
     this.db.exec(`
       pragma journal_mode = wal;
@@ -54,6 +62,68 @@ export class LocalDb {
     // Tills installed before age checks existed have a products table without the age column: add it.
     const columns = this.db.prepare('pragma table_info(products)').all() as Array<{ name: string }>
     if (!columns.some((c) => c.name === 'min_age')) this.db.exec('alter table products add column min_age integer')
+    // v0.20.0: when a refused record was last tried, so it is not tried again every 15 seconds.
+    this.addColumn('sales', 'last_tried_at', 'text')
+    this.addColumn('outbox', 'attempts', 'integer not null default 0')
+    this.addColumn('outbox', 'last_tried_at', 'text')
+    this.keepFast()
+  }
+
+  // v0.20.0: stay fast after a year of sales. The receipt number and the trading day used to be dug out
+  // of each sale's JSON on every look-up, and "Most sold" re-read every sale ever made after each one.
+  // Now there is a small index beside the sales (`sale_index`) and a running tally (`sold`), filled in
+  // once for a till that already has sales.
+  //
+  // The index is its own small table on purpose. Adding columns to `sales` itself would mean rewriting
+  // every sale (about 1 KB each) on the first start: 17 seconds for a year of sales on a slow disk.
+  // This way the sales are only read, once, and a few megabytes are written.
+  private keepFast(): void {
+    this.addColumn('outbox', 'day_id', 'text') // refunds: the trading day
+    this.addColumn('outbox', 'at', 'text') // log entries: when it happened
+    this.db.exec(`
+      create table if not exists sale_index (sale_id text primary key, receipt_no text not null, day_id text, receipt_seq integer not null) without rowid;
+      create table if not exists sold (product_id text primary key, quantity real not null);
+      create index if not exists outbox_day on outbox (kind, day_id);
+      create index if not exists outbox_at on outbox (kind, at);
+    `)
+    if (this.getMeta('fast_columns') !== '2') {
+      this.transaction(() => {
+        this.db.exec(`
+          delete from sale_index;
+          delete from sold;
+          update outbox set day_id = json_extract(payload, '$.refund.day_session_id') where kind = 'refund' and day_id is null;
+          update outbox set at = json_extract(payload, '$.occurred_at') where kind = 'audit' and at is null;
+        `)
+        const index = this.db.prepare('insert into sale_index (sale_id, receipt_no, day_id, receipt_seq) values (?, ?, ?, ?)')
+        const page = this.db.prepare('select rowid as n, payload from sales where rowid > ? order by rowid limit 2000')
+        const tally = new Map<string, number>()
+        for (let after = 0; ;) {
+          const rows = page.all(after) as Array<{ n: number; payload: string }>
+          if (rows.length === 0) break
+          for (const row of rows) {
+            const record = JSON.parse(row.payload) as SaleRecord
+            index.run(record.sale.id, record.sale.receipt_no, record.sale.day_session_id, record.sale.receipt_seq)
+            for (const item of record.items) if (item.product_id && !item.voided) tally.set(item.product_id, (tally.get(item.product_id) ?? 0) + item.quantity)
+          }
+          after = rows[rows.length - 1].n
+        }
+        const sold = this.db.prepare('insert into sold (product_id, quantity) values (?, ?)')
+        for (const [product, quantity] of tally) sold.run(product, quantity)
+        this.setMeta('fast_columns', '2')
+      })
+    }
+    // The look-up indexes are made after the fill-in: building them once is quicker than keeping them up as it goes.
+    this.db.exec(`
+      create index if not exists sale_index_receipt on sale_index (receipt_no);
+      create index if not exists sale_index_day on sale_index (day_id, receipt_seq);
+    `)
+  }
+
+  private addColumn(table: 'sales' | 'outbox' | 'products', column: string, type: string): boolean {
+    const columns = this.db.prepare(`pragma table_info(${table})`).all() as Array<{ name: string }>
+    if (columns.some((c) => c.name === column)) return false
+    this.db.exec(`alter table ${table} add column ${column} ${type}`)
+    return true
   }
 
   getMeta(key: string): string | null {
@@ -101,6 +171,7 @@ export class LocalDb {
       waiting: waiting.n,
       refused: waiting.refused ?? 0,
       lastRefusal: last?.last_error ?? null,
+      lastSentAt: this.getMeta('last_sent_at'),
     }
   }
 
@@ -156,15 +227,25 @@ export class LocalDb {
       const record = withReceipt(stamped, binding.receiptPrefix, seq)
       this.db.prepare('insert into sales (id, receipt_seq, payload, created_at) values (?, ?, ?, ?)')
         .run(record.sale.id, seq, JSON.stringify(record), new Date().toISOString())
+      this.db.prepare('insert into sale_index (sale_id, receipt_no, day_id, receipt_seq) values (?, ?, ?, ?)')
+        .run(record.sale.id, record.sale.receipt_no, record.sale.day_session_id, seq)
+      // The running "most sold" tally. Voided lines and typed-price items do not count.
+      const tally = this.db.prepare('insert into sold (product_id, quantity) values (?, ?) on conflict (product_id) do update set quantity = quantity + excluded.quantity')
+      for (const item of record.items) if (item.product_id && !item.voided) tally.run(item.product_id, item.quantity)
       this.setMeta(key, String(seq + 1))
       return record
     })
   }
 
-  pendingSales(limit: number): PendingSale[] {
-    const rows = this.db.prepare(
-      'select id, payload from sales where synced_at is null order by receipt_seq limit ?',
-    ).all(Math.max(1, Math.min(200, Math.floor(limit)))) as Array<{ id: string; payload: string }>
+  // Waiting sales: the ones never refused first, oldest first, then refused ones, least recently tried
+  // first. So a pile of refused sales can never stand in front of good ones. A refused sale is offered
+  // again at most every 5 minutes, unless `force` (someone pressed "Send and update now").
+  pendingSales(limit: number, force = false, now = new Date()): PendingSale[] {
+    const rows = this.db.prepare(`
+      select id, payload from sales
+      where synced_at is null and (last_error is null or ? = 1 or last_tried_at is null or last_tried_at <= ?)
+      order by (last_error is not null), case when last_error is null then receipt_seq end, last_tried_at, receipt_seq limit ?`,
+    ).all(force ? 1 : 0, new Date(now.getTime() - RETRY_REFUSED_MS).toISOString(), Math.max(1, Math.min(200, Math.floor(limit)))) as Array<{ id: string; payload: string }>
     return rows.map((r) => ({ id: r.id, record: JSON.parse(r.payload) as SaleRecord }))
   }
 
@@ -175,13 +256,15 @@ export class LocalDb {
   }
 
   markSynced(id: string): void {
-    this.db.prepare('update sales set synced_at = ?, last_error = null where id = ?').run(new Date().toISOString(), id)
+    const now = new Date().toISOString()
+    this.db.prepare('update sales set synced_at = ?, last_error = null where id = ?').run(now, id)
+    this.setMeta('last_sent_at', now)
   }
 
   // The database said no. The sale stays here and is tried again; it is never dropped.
   markRefused(id: string, reason: string): void {
-    this.db.prepare('update sales set attempts = attempts + 1, last_error = ? where id = ? and synced_at is null')
-      .run(String(reason).slice(0, 500), id)
+    this.db.prepare('update sales set attempts = attempts + 1, last_error = ?, last_tried_at = ? where id = ? and synced_at is null')
+      .run(String(reason).slice(0, 500), new Date().toISOString(), id)
   }
 
   // ---------- staff ----------
@@ -195,15 +278,15 @@ export class LocalDb {
   }
 
   // ---------- refunds and the audit trail ----------
-  private addToOutbox(id: string, kind: PendingOther['kind'], payload: unknown): void {
-    this.db.prepare('insert into outbox (id, kind, payload, created_at) values (?, ?, ?, ?)')
-      .run(id, kind, JSON.stringify(payload), new Date().toISOString())
+  private addToOutbox(id: string, kind: PendingOther['kind'], payload: unknown, where: { dayId?: string | null; at?: string } = {}): void {
+    this.db.prepare('insert into outbox (id, kind, payload, created_at, day_id, at) values (?, ?, ?, ?, ?, ?)')
+      .run(id, kind, JSON.stringify(payload), new Date().toISOString(), where.dayId ?? null, where.at ?? null)
   }
 
   logAudit(row: AuditRow): void {
     const binding = this.binding()
     if (!binding || row.till_id !== binding.tillId || row.org_id !== binding.orgId) throw new Error('This record belongs to a different till.')
-    this.addToOutbox(row.id, 'audit', row)
+    this.addToOutbox(row.id, 'audit', row, { at: row.occurred_at })
   }
 
   saveRefund(draft: RefundDraft): RefundRecord {
@@ -214,7 +297,7 @@ export class LocalDb {
       const key = `next_refund_seq:${binding.tillId}`
       const seq = Number(this.getMeta(key) ?? '1')
       const record: RefundRecord = { ...draft, refund: { ...draft.refund, day_session_id: this.currentDay()?.id ?? null, receipt_no: refundReceiptNumber(binding.receiptPrefix, seq) } }
-      this.addToOutbox(record.refund.id, 'refund', record)
+      this.addToOutbox(record.refund.id, 'refund', record, { dayId: record.refund.day_session_id })
       this.setMeta(key, String(seq + 1))
       return record
     })
@@ -226,7 +309,7 @@ export class LocalDb {
   }
 
   findSale(receiptNo: string): SaleRecord | null {
-    const row = this.db.prepare("select payload from sales where json_extract(payload, '$.sale.receipt_no') = ? limit 1")
+    const row = this.db.prepare('select s.payload from sale_index i join sales s on s.id = i.sale_id where i.receipt_no = ? limit 1')
       .get(String(receiptNo)) as { payload: string } | undefined
     return row ? (JSON.parse(row.payload) as SaleRecord) : null
   }
@@ -253,18 +336,30 @@ export class LocalDb {
 
   // Waiting records in the order they happened. Day openings can be asked for on their own:
   // they must reach the database before the sales that belong to them.
-  pendingOther(limit: number, onlyDayOpens = false): PendingOther[] {
-    const rows = this.db.prepare(`select id, kind, payload from outbox where synced_at is null and kind ${onlyDayOpens ? '=' : '<>'} 'day_open' order by seq limit ?`)
-      .all(Math.max(1, Math.min(200, Math.floor(limit)))) as Array<{ id: string; kind: PendingOther['kind']; payload: string }>
+  // Ordered like pendingSales: never-refused first, in the order they happened, then refused ones.
+  // A refund or log entry is never offered while the sale it belongs to is still waiting here, and a
+  // log entry about a refund waits for that refund: the database would only turn them down.
+  pendingOther(limit: number, onlyDayOpens = false, force = false, now = new Date()): PendingOther[] {
+    const rows = this.db.prepare(`
+      select o.id, o.kind, o.payload from outbox o
+      where o.synced_at is null and o.kind ${onlyDayOpens ? '=' : '<>'} 'day_open'
+        and (o.last_error is null or ? = 1 or o.last_tried_at is null or o.last_tried_at <= ?)
+        and not exists (select 1 from sales s where s.synced_at is null and s.id = case o.kind
+          when 'refund' then json_extract(o.payload, '$.refund.sale_id') when 'audit' then json_extract(o.payload, '$.sale_id') end)
+        and not (o.kind = 'audit' and exists (select 1 from outbox r where r.kind = 'refund' and r.synced_at is null and r.id = json_extract(o.payload, '$.refund_id')))
+      order by (o.last_error is not null), case when o.last_error is null then o.seq end, o.last_tried_at, o.seq limit ?`)
+      .all(force ? 1 : 0, new Date(now.getTime() - RETRY_REFUSED_MS).toISOString(), Math.max(1, Math.min(200, Math.floor(limit)))) as Array<{ id: string; kind: PendingOther['kind']; payload: string }>
     return rows.map((r) => ({ id: r.id, kind: r.kind, record: JSON.parse(r.payload) }) as PendingOther)
   }
 
   markOtherSynced(id: string): void {
-    this.db.prepare('update outbox set synced_at = ?, last_error = null where id = ?').run(new Date().toISOString(), id)
+    const now = new Date().toISOString()
+    this.db.prepare('update outbox set synced_at = ?, last_error = null where id = ?').run(now, id)
+    this.setMeta('last_sent_at', now)
   }
 
   markOtherRefused(id: string, reason: string): void {
-    this.db.prepare('update outbox set last_error = ? where id = ? and synced_at is null').run(String(reason).slice(0, 500), id)
+    this.db.prepare('update outbox set attempts = attempts + 1, last_error = ?, last_tried_at = ? where id = ? and synced_at is null').run(String(reason).slice(0, 500), new Date().toISOString(), id)
   }
 
   // ---------- trading days ----------
@@ -310,12 +405,12 @@ export class LocalDb {
     const row = this.db.prepare('select payload from days where id = ?').get(String(dayId)) as { payload: string } | undefined
     if (!row) throw new Error('That day is not on this till.')
     const day = JSON.parse(row.payload) as DayInfo
-    const sales = (this.db.prepare("select payload from sales where json_extract(payload, '$.sale.day_session_id') = ? order by receipt_seq").all(day.id) as Array<{ payload: string }>)
+    const sales = (this.db.prepare('select s.payload from sale_index i join sales s on s.id = i.sale_id where i.day_id = ? order by i.receipt_seq').all(day.id) as Array<{ payload: string }>)
       .map((r) => JSON.parse(r.payload) as SaleRecord)
-    const refunds = (this.db.prepare("select payload from outbox where kind = 'refund' and json_extract(payload, '$.refund.day_session_id') = ? order by seq").all(day.id) as Array<{ payload: string }>)
+    const refunds = (this.db.prepare("select payload from outbox where kind = 'refund' and day_id = ? order by seq").all(day.id) as Array<{ payload: string }>)
       .map((r) => JSON.parse(r.payload) as RefundRecord)
     // Log entries have no day number of their own; they belong to the day they happened in.
-    const audits = (this.db.prepare("select payload from outbox where kind = 'audit' and json_extract(payload, '$.occurred_at') >= ? and json_extract(payload, '$.occurred_at') <= ? order by seq")
+    const audits = (this.db.prepare("select payload from outbox where kind = 'audit' and at >= ? and at <= ? order by seq")
       .all(day.openedAt, day.closedAt ?? '9999') as Array<{ payload: string }>).map((r) => JSON.parse(r.payload) as AuditRow)
     return { day, sales, refunds, audits }
   }
@@ -327,12 +422,9 @@ export class LocalDb {
 
   // The products this till has sold most of, best first (for the "Most sold" buttons).
   topProductIds(limit: number): string[] {
-    const rows = this.db.prepare(`
-      select json_extract(i.value, '$.product_id') as product, sum(json_extract(i.value, '$.quantity')) as sold
-      from sales, json_each(sales.payload, '$.items') as i
-      where json_extract(i.value, '$.product_id') is not null and json_extract(i.value, '$.voided') = 0
-      group by product order by sold desc, product limit ?`).all(Math.max(1, Math.min(100, Math.floor(limit)))) as Array<{ product: string }>
-    return rows.map((r) => r.product)
+    const rows = this.db.prepare('select product_id from sold order by quantity desc, product_id limit ?')
+      .all(Math.max(1, Math.min(100, Math.floor(limit)))) as Array<{ product_id: string }>
+    return rows.map((r) => r.product_id)
   }
 
   // ---------- product buttons (a copy, so they work offline) ----------
@@ -373,6 +465,41 @@ export class LocalDb {
 
   setParked(parked: ParkedSale[]): void {
     this.setMeta('parked', JSON.stringify(parked))
+  }
+
+  // ---------- backup ----------
+  // A complete, tidy copy of this file as it is right now (SQLite's own "VACUUM INTO"), named for the
+  // day. One per day: a second backup the same day replaces the first. The newest `keep` are kept.
+  backup(folder: string, now = new Date(), keep = 14): string {
+    mkdirSync(folder, { recursive: true })
+    const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+    const file = join(folder, `till-${day}.sqlite`)
+    rmSync(file, { force: true })
+    this.db.prepare('vacuum into ?').run(file)
+    const old = readdirSync(folder).filter((name) => BACKUP_NAME.test(name)).sort().reverse().slice(keep)
+    for (const name of old) rmSync(join(folder, name), { force: true })
+    return file
+  }
+
+  // After this file has been put back from a backup: move every number run well ahead. Sales made after
+  // the backup may already be in the shop's records with the numbers this file would hand out next, and
+  // the database refuses a receipt number it has seen. A gap in the numbers is harmless; a clash is not.
+  afterRestore(): void {
+    this.transaction(() => {
+      const rows = this.db.prepare("select key, value from meta where key like 'next_seq:%' or key like 'next_refund_seq:%' or key like 'next_z:%'").all() as Array<{ key: string; value: string }>
+      for (const row of rows) {
+        const jump = row.key.startsWith('next_seq:') ? 100_000 : row.key.startsWith('next_refund_seq:') ? 10_000 : 100
+        this.setMeta(row.key, String((Math.floor(Number(row.value) / jump) + 1) * jump + 1))
+      }
+      this.setMeta('restored_at', new Date().toISOString())
+    })
+  }
+
+  // What a backup file holds, for showing before it is restored.
+  summary(): { shop: string | null; till: string | null; sales: number; newest: string | null } {
+    const binding = this.binding()
+    const row = this.db.prepare('select count(*) as n, max(created_at) as newest from sales').get() as { n: number; newest: string | null }
+    return { shop: binding?.orgName ?? null, till: binding?.tillName ?? null, sales: row.n, newest: row.newest }
   }
 
   close(): void {
