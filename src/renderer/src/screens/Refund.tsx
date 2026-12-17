@@ -1,4 +1,5 @@
 // Giving money back for a past sale: find the receipt, pick the lines, a manager allows it.
+import { failureWords } from '../../../shared/hardware'
 import { useEffect, useState } from 'react'
 import { alreadyRefunded, findSale } from '../lib/refunds'
 import { formatPence } from '../../../shared/money'
@@ -76,7 +77,7 @@ export function Refund({ binding, online, tools, onClose }: { binding: Binding; 
       })
       setDone({ ...saved, totalPence, method })
       const result = await window.till.hardware.afterRefund(saved.refundId)
-      if (!result.ok) setPrintNote({ ok: false, text: `The refund is saved, but the printer did not respond: ${result.message}` })
+      if (!result.ok) setPrintNote({ ok: false, text: `The refund is saved, but ${failureWords(result)}` })
       else if (result.printed) setPrintNote({ ok: true, text: 'Refund slip printed.' })
     } catch (err) { setError(`The refund was NOT saved: ${clean(err)}`) }
     setBusy(false)

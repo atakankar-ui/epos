@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { cashSuggestions, formatPence, keyedPence } from '../../../shared/money'
 import type { Tender as TenderType } from '../../../shared/sale'
+import { failureWords } from '../../../shared/hardware'
 
 const KEYS = ['7', '8', '9', '4', '5', '6', '1', '2', '3', '0', '00', 'C']
 
@@ -45,7 +46,7 @@ export function Tender(props: {
   async function finish(next: Done & { summary: string }) {
     setDone(next)
     const result = await window.till.hardware.afterSale(next.saleId)
-    if (!result.ok) setPrintNote({ ok: false, text: `The sale is saved, but the printer did not respond: ${result.message}` })
+    if (!result.ok) setPrintNote({ ok: false, text: `The sale is saved, but ${failureWords(result)}` })
     else if (result.printed) setPrintNote({ ok: true, text: 'Receipt printed.' })
   }
 

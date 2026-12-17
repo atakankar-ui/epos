@@ -133,17 +133,24 @@ export function buildRefundReceipt(input: { record: RefundRecord; shop: ShopDeta
   return lines
 }
 
-export function testReceipt(shop: ShopDetails, tillName: string, columns: number): ReceiptLine[] {
+// The test receipt. Every line is there to answer one question about the printer, and the words under
+// the button in Setup say what to change for each fault.
+export function testReceipt(shop: ShopDetails, tillName: string, settings: { columns: number; cut: string; feedLines: number; codepage: string; version: string; connection: string }): ReceiptLine[] {
   return [
-    { kind: 'text', text: shop.name, align: 'centre', bold: true, big: true },
+    { kind: 'text', text: shop.name, align: 'centre' },
     { kind: 'text', text: 'Printer test', align: 'centre' },
     { kind: 'rule' },
-    { kind: 'pair', left: tillName, right: `${columns} characters wide` },
-    { kind: 'pair', left: 'Pound sign', right: '£1.49' },
-    { kind: 'text', text: 'If this line of dashes fits on one line, the width is right:' },
-    { kind: 'rule' },
+    { kind: 'pair', left: 'Pound sign', right: '£1.23' },
+    { kind: 'text', text: 'This line is bold', bold: true },
+    { kind: 'text', text: 'BIG LINE', big: true },
     { kind: 'text', text: 'Left' },
     { kind: 'text', text: 'Centre', align: 'centre' },
     { kind: 'text', text: 'Right', align: 'right' },
+    { kind: 'rule' },
+    { kind: 'pair', left: tillName, right: `Till v${settings.version}` },
+    { kind: 'pair', left: 'Connected by', right: settings.connection },
+    { kind: 'pair', left: 'Paper width', right: `${settings.columns} characters` },
+    { kind: 'pair', left: 'Character set', right: settings.codepage },
+    { kind: 'pair', left: 'Cut', right: `${settings.cut}, after ${settings.feedLines} lines` },
   ]
 }

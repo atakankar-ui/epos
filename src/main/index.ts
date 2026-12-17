@@ -16,6 +16,8 @@ import type { Pack } from '../shared/packs'
 import { registerUpdates } from './updater'
 import { startWindowsHelper, stopWindowsHelper } from './printer'
 
+let mainWindow: BrowserWindow | null = null
+
 function createWindow(): void {
   const win = new BrowserWindow({
     width: 1280,
@@ -34,6 +36,9 @@ function createWindow(): void {
       sandbox: true,
     },
   })
+
+  mainWindow = win
+  win.on('closed', () => { if (mainWindow === win) mainWindow = null })
 
   win.once('ready-to-show', () => {
     if (app.isPackaged) win.maximize() // an installed till fills the screen; F11 makes it truly full-screen
@@ -111,7 +116,7 @@ function registerLocalStorage(): void {
   ipcMain.handle('local:setParked', (_e, parked: ParkedSale[]) => db.setParked(Array.isArray(parked) ? parked.slice(0, 20) : []))
   ipcMain.handle('local:markOtherSynced', (_e, id: string) => db.markOtherSynced(id))
   ipcMain.handle('local:markOtherRefused', (_e, id: string, reason: string) => db.markOtherRefused(id, reason))
-  registerHardware(db, () => BrowserWindow.getAllWindows()[0])
+  registerHardware(() => db, () => mainWindow ?? undefined)
 }
 
 void app.whenReady().then(() => {
@@ -120,11 +125,11 @@ void app.whenReady().then(() => {
   registerUpdates()
   createWindow()
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    if (!mainWindow) createWindow()
   })
 })
 
-app.on('second-instance', () => BrowserWindow.getAllWindows()[0]?.focus())
+app.on('second-instance', () => mainWindow?.focus())
 app.on('will-quit', () => { stopWindowsHelper(); db?.close() })
 
 app.on('window-all-closed', () => {

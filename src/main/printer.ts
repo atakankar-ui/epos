@@ -7,8 +7,9 @@ import { execFile } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { PrinterChoice } from '../shared/hardware'
-import { powershellHelper, RAW_PRINTER_CLASS, viaHelper, WinHelper } from './winhelper'
+import { plainPortError, plainPrinterError, printerTrouble, validPort, type PortInfo, type PrinterChoice } from '../shared/hardware'
+import { HELPER_SCRIPT, POWERSHELL_ARGS, powershellHelper, RAW_PRINTER_CLASS, viaHelper, WinHelper, type HelperCommand, type HelperReply } from './winhelper'
+import { spawn } from 'node:child_process'
 
 function sendToNetwork(host: string, port: number, bytes: Uint8Array): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -18,7 +19,8 @@ function sendToNetwork(host: string, port: number, bytes: Uint8Array): Promise<v
     socket.once('error', (err: NodeJS.ErrnoException) => fail(
       err.code === 'ECONNREFUSED' ? `Something answered at ${host} but refused the print job. Check the address and port.`
         : err.code === 'ENOTFOUND' ? `No device called ${host} was found on the network.`
-          : `Could not reach the printer at ${host} (${err.code ?? err.message}).`))
+          : err.code === 'EHOSTUNREACH' || err.code === 'ENETUNREACH' || err.code === 'ETIMEDOUT' ? `The printer at ${host} is offline. Is it switched on, with its network cable in?`
+            : `Could not reach the printer at ${host} (${err.code ?? err.message}).`))
     socket.once('connect', () => socket.end(Buffer.from(bytes), () => resolve()))
   })
 }
@@ -90,15 +92,76 @@ async function sendToSystemPrinter(name: string, bytes: Uint8Array): Promise<voi
   })
 }
 
+// One job done by a helper started just for it, then stopped: the fallback for COM port jobs.
+async function oneShotHelper(command: HelperCommand, folder: string): Promise<HelperReply> {
+  const script = join(folder, 'till-helper.ps1')
+  await writeFile(script, HELPER_SCRIPT, 'utf8')
+  const once = new WinHelper({ timeoutMs: 20000, maxStrikes: 1, start: () => spawn('powershell.exe', [...POWERSHELL_ARGS, script], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }) })
+  try {
+    return await once.request(command)
+  } finally {
+    once.stop()
+  }
+}
+
 let fileJob = 0
+const testFile = (prefix: string) => join(process.env.TILL_PRINT_TO_FILE!, `${prefix}-${String(++fileJob).padStart(3, '0')}.bin`)
+
+// Write bytes to a COM port: a printer built into the till, a drawer socket, or a two-line display.
+// 8 data bits, no parity, 1 stop bit, and it gives up after 3 seconds.
+export async function writeToPort(port: string, baud: number, bytes: Uint8Array, testPrefix = 'job'): Promise<void> {
+  const name = validPort(port)
+  if (!name) throw new Error('No COM port has been chosen yet. Choose one in Setup.')
+  if (process.env.TILL_PRINT_TO_FILE) return writeFile(testFile(testPrefix), bytes)
+  if (process.platform !== 'win32') throw new Error('COM ports only work on Windows.')
+  try {
+    await withTempFile(bytes, async (data, folder) => {
+      const command: HelperCommand = { cmd: 'writePort', port: name, baud, file: data }
+      await viaHelper(helper, command, () => oneShotHelper(command, folder), (reply) => reply)
+    })
+  } catch (err) {
+    throw new Error(plainPortError((err as Error).message) ?? `${name}: ${(err as Error).message}`)
+  }
+}
+
+// The COM ports Windows knows about, each with Windows' own description ("USB Serial Port (COM3)").
+export async function listPorts(): Promise<PortInfo[]> {
+  if (process.env.TILL_FAKE_PORTS) return process.env.TILL_FAKE_PORTS.split(',').map((port) => ({ port, description: `Test port (${port})` }))
+  if (process.platform !== 'win32') return []
+  const read = (reply: HelperReply): PortInfo[] => (Array.isArray(reply.ports) ? reply.ports : [])
+    .map((p) => ({ port: validPort((p as PortInfo).port) ?? '', description: String((p as PortInfo).description ?? '').slice(0, 120) }))
+    .filter((p) => p.port)
+    .sort((a, b) => Number(a.port.slice(3)) - Number(b.port.slice(3)))
+  try {
+    return await withTempFile(new Uint8Array(), (_data, folder) => viaHelper(helper, { cmd: 'listPorts' }, async () => read(await oneShotHelper({ cmd: 'listPorts' }, folder)), read))
+  } catch {
+    return []
+  }
+}
+
+// Best effort, and only where it is asked for (the test receipt and the equipment check): does Windows
+// think an installed printer is offline or out of paper? Many receipt printers never tell Windows, so
+// "no trouble known" is all a null means.
+export async function installedPrinterTrouble(printer: PrinterChoice): Promise<string | null> {
+  if (printer.kind !== 'system' || !helper || helper.givenUp || process.env.TILL_PRINT_TO_FILE) return null
+  try {
+    return printerTrouble(await helper.request({ cmd: 'printerState', printer: printer.name }, 5000) as Record<string, unknown>)
+  } catch {
+    return null
+  }
+}
 
 export async function sendToPrinter(printer: PrinterChoice, bytes: Uint8Array): Promise<void> {
   if (printer.kind === 'none') throw new Error('No printer has been chosen yet. Choose one in Setup.')
-  const testFolder = process.env.TILL_PRINT_TO_FILE
-  if (testFolder) {
-    await writeFile(join(testFolder, `job-${String(++fileJob).padStart(3, '0')}.bin`), bytes)
-    return
+  if (process.env.TILL_PRINT_TO_FILE) return writeFile(testFile('job'), bytes)
+  if (printer.kind === 'network') {
+    if (!printer.host) throw new Error("The printer's network address has not been typed in yet. Add it in Setup.")
+    return sendToNetwork(printer.host, printer.port, bytes)
   }
-  if (printer.kind === 'network') return sendToNetwork(printer.host, printer.port, bytes)
-  return sendToSystemPrinter(printer.name, bytes)
+  if (printer.kind === 'serial') return writeToPort(printer.port, printer.baud, bytes)
+  try {
+    await sendToSystemPrinter(printer.name, bytes)
+  } catch (err) {
+    throw new Error(plainPrinterError((err as Error).message, printer))
+  }
 }

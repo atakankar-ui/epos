@@ -307,3 +307,9 @@ input:focus-visible, button:focus-visible, select:focus-visible, textarea:focus-
 .dash-tile:active { background: var(--brand-soft); border-color: var(--brand); }
 .dash-foot { display: flex; }
 .dash-foot button { flex: 1; text-align: left; background: #fff; }
+
+/* v0.20.0: equipment cards in Setup */
+.faults { margin: 0; padding-left: 18px; font-size: 0.85rem; display: grid; gap: 4px; }
+.faults b { color: var(--text, #0f172a); }
+.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.three select, .add-offer select { width: 100%; min-width: 0; }
