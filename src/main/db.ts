@@ -101,6 +101,7 @@ export class LocalDb {
       waiting: waiting.n,
       refused: waiting.refused ?? 0,
       lastRefusal: last?.last_error ?? null,
+      lastSentAt: this.getMeta('last_sent_at'),
     }
   }
 
@@ -175,7 +176,9 @@ export class LocalDb {
   }
 
   markSynced(id: string): void {
-    this.db.prepare('update sales set synced_at = ?, last_error = null where id = ?').run(new Date().toISOString(), id)
+    const now = new Date().toISOString()
+    this.db.prepare('update sales set synced_at = ?, last_error = null where id = ?').run(now, id)
+    this.setMeta('last_sent_at', now)
   }
 
   // The database said no. The sale stays here and is tried again; it is never dropped.
@@ -260,7 +263,9 @@ export class LocalDb {
   }
 
   markOtherSynced(id: string): void {
-    this.db.prepare('update outbox set synced_at = ?, last_error = null where id = ?').run(new Date().toISOString(), id)
+    const now = new Date().toISOString()
+    this.db.prepare('update outbox set synced_at = ?, last_error = null where id = ?').run(now, id)
+    this.setMeta('last_sent_at', now)
   }
 
   markOtherRefused(id: string, reason: string): void {

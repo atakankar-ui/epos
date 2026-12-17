@@ -3,6 +3,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { LocalApi } from '../shared/local'
 import type { DisplayApi, HardwareApi } from '../shared/hardware'
 import type { UpdatesApi } from '../shared/updates'
+import type { EquipmentApi } from '../shared/equipment'
 
 const local: LocalApi = {
   getState: () => ipcRenderer.invoke('local:getState'),
@@ -70,6 +71,13 @@ const display: DisplayApi = {
   status: () => ipcRenderer.invoke('display:status'),
 }
 
+const equipment: EquipmentApi = {
+  get: () => ipcRenderer.invoke('equipment:get'),
+  save: (check) => ipcRenderer.invoke('equipment:save', check),
+  report: (link) => ipcRenderer.invoke('equipment:report', link),
+  saveReport: (link) => ipcRenderer.invoke('equipment:saveReport', link),
+}
+
 const updates: UpdatesApi = {
   status: () => ipcRenderer.invoke('updates:status'),
   check: () => ipcRenderer.invoke('updates:check'),
@@ -81,6 +89,7 @@ const till = {
   local,
   hardware,
   display,
+  equipment,
   updates,
 }
 

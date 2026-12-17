@@ -51,6 +51,8 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
   const [productsAt, setProductsAt] = useState<string | null>(null)
   const [wrongShop, setWrongShop] = useState(false)
   const [setup, setSetup] = useState(false)
+  const [startCheck, setStartCheck] = useState(false) // Setup was opened to run the equipment check
+  const [equipmentChecked, setEquipmentChecked] = useState<boolean | undefined>(undefined)
   const [staff, setStaff] = useState<Staff[]>([])
   const [offers, setOffers] = useState<Offer[]>([])
   const [buttons, setButtons] = useState<QuickButton[]>([])
@@ -126,6 +128,11 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
       window.removeEventListener('offline', kick)
     }
   }, [loadLocal, sync])
+
+  // Has the equipment check ever been finished on this PC? Asked at the start and after each visit to Setup.
+  useEffect(() => {
+    if (!setup) void window.till.equipment.get().then((check) => setEquipmentChecked(check.completedAt !== null), () => undefined)
+  }, [setup])
 
   // Has a newer version of the till been downloaded? Asked once a minute; it never interrupts a sale.
   useEffect(() => {
@@ -210,7 +217,7 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
     return (
       <Setup
         binding={binding} status={status} productsAt={productsAt} wrongShop={wrongShop} staff={staff} offers={offers} buttons={buttons} packs={packs} index={index}
-        onBack={() => setSetup(false)} onSync={() => sync(true)} onDisconnected={onDisconnected}
+        startCheck={startCheck} onBack={() => { setSetup(false); setStartCheck(false) }} onSync={() => sync(true)} onDisconnected={onDisconnected}
       />
     )
   }
@@ -244,7 +251,7 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
       ) : locked ? (
         <StaffGate staff={staff} onSignedIn={setCurrent} />
       ) : !day ? (
-        <StartDay tools={tools} onStarted={(d) => { setDay(d); setStatus((s) => ({ ...s, waiting: s.waiting + 1 })); void sync() }} onReports={() => setReporting(true)} update={update} />
+        <StartDay tools={tools} onStarted={(d) => { setDay(d); setStatus((s) => ({ ...s, waiting: s.waiting + 1 })); void sync() }} onReports={() => setReporting(true)} update={update} equipmentChecked={equipmentChecked} onEquipment={() => { setStartCheck(true); setSetup(true) }} />
       ) : (
         <Selling
           index={index} offers={offers} buttons={buttons} packs={packs} onSavePack={savePack} tillName={binding.tillName} onPay={completeSale} onLooseRefund={looseRefund} onSaveProduct={saveProduct} onReceipts={() => setReceipts(true)} online={status.link === 'online'} tillId={binding.tillId}

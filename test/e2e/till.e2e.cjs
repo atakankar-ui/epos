@@ -9,6 +9,7 @@ const assert = require('node:assert/strict')
 const dir = path.resolve(__dirname, '../..')
 const shots = process.argv[2]
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'till-e2e-')) // fresh, empty till PC each run
+const desktop = fs.mkdtempSync(path.join(os.tmpdir(), 'till-desktop-')) // where the equipment report is saved
 const printJobs = fs.mkdtempSync(path.join(os.tmpdir(), 'till-jobs-')) // the stand-in printer: each job lands here as a file
 const jobs = () => fs.readdirSync(printJobs).sort().map((f) => fs.readFileSync(path.join(printJobs, f)))
 const KICK = Buffer.from([0x1b, 0x70, 0x00, 0x19, 0xfa])
@@ -136,7 +137,7 @@ function handle(route) {
 let app, win
 const errors = []
 async function launch() {
-  app = await electron.launch({ executablePath: path.join(dir, 'node_modules/electron/dist/electron'), args: ['--no-sandbox', `--user-data-dir=${profile}`, ...(process.env.TILL_SHOT_SCALE ? [`--force-device-scale-factor=${process.env.TILL_SHOT_SCALE}`] : []), dir], cwd: dir, env: { ...process.env, TILL_PRINT_TO_FILE: printJobs, TILL_FAKE_UPDATE: '0.15.0', TILL_FAKE_PORTS: 'COM3,COM7', TILL_FAKE_DISPLAY: '1' } })
+  app = await electron.launch({ executablePath: path.join(dir, 'node_modules/electron/dist/electron'), args: ['--no-sandbox', `--user-data-dir=${profile}`, ...(process.env.TILL_SHOT_SCALE ? [`--force-device-scale-factor=${process.env.TILL_SHOT_SCALE}`] : []), dir], cwd: dir, env: { ...process.env, TILL_PRINT_TO_FILE: printJobs, TILL_FAKE_UPDATE: '0.15.0', TILL_FAKE_PORTS: 'COM3,COM7', TILL_FAKE_DISPLAY: '1', TILL_REPORT_DIR: desktop } })
   win = await app.firstWindow()
   win.on('pageerror', (e) => errors.push(e.message))
   await win.route('https://gobbuzoypsfbrkayfuod.supabase.co/**', handle)
@@ -167,6 +168,7 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   await win.fill('input[type=password]', 'x')
   await win.click('button[type=submit]')
   await win.waitForSelector('text=Start the day', { timeout: 20000 })
+  await win.waitForSelector('[data-testid=equipment-note]'); step('first start: the Start the day page says the equipment has not been checked yet (it does not stop the day starting)')
   await win.keyboard.type('5000'); assert.equal(await win.textContent('[data-testid=money]'), '£50.00'); await win.keyboard.press('Enter') // Enter starts the day
   await win.waitForSelector('.sell')
   assert.match(await win.textContent('.topbar'), /Corner Test Shop.*Till 2.*TEST SHOP/); await waitingIs(0)
@@ -612,6 +614,29 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   step('Setup: the Scanner check shows what arrived, how it ended and how fast, and says what to change')
   await win.click('text=Back to till'); await scan('~5000112637922'); await totalIs('£1.49'); await win.click('text=Void sale'); await because('Scanned by mistake'); step('the extra character set in Setup is removed from every scan at the till')
   await openSetup(); await win.fill('[data-testid=scan-prefix]', ''); await win.click('text=Back to till')
+
+  // ----- v0.20.0: "Check this till's equipment" -----
+  await openSetup(); assert.match(await win.textContent('[data-testid=check-status]'), /Not checked yet/)
+  await win.click('[data-testid=check-start]'); await win.waitForSelector('text=Step 1 of 6'); let checkJobs = jobs().length
+  await win.click('text=Print the test receipt'); await win.waitForSelector('[data-testid=check-note] >> text=Sent to the printer.'); await jobsAre(checkJobs + 1); assert.ok(jobs()[checkJobs].includes('Printer test')); await shot('check-printer')
+  await win.click('[data-testid=check-no]'); await win.waitForSelector('[data-testid=check-help] >> text=/choose the next character set/'); await shot('check-help'); await win.click('[data-testid=check-retry]'); await jobsAre(checkJobs + 2)
+  await win.click('[data-testid=check-yes]'); await win.waitForSelector('text=Step 2 of 6')
+  await win.click('text=Open the drawer'); await jobsAre(checkJobs + 3); assert.deepEqual([...jobs()[checkJobs + 2]], [0x1b, 0x40, ...KICK])
+  await win.click('[data-testid=check-no]'); await win.click('[data-testid=check-give-up]'); await win.waitForSelector('text=Step 3 of 6')
+  await win.click('[data-testid=check-scan]'); await scan('5000112637922'); await win.waitForSelector('[data-testid=scan-verdict] >> text=Good.'); await shot('check-scanner'); await win.click('[data-testid=check-yes]'); await win.waitForSelector('text=Step 4 of 6')
+  await win.waitForSelector('text=No customer display is set up on this till.'); await win.click('[data-testid=check-none]'); await win.waitForSelector('text=Step 5 of 6')
+  await win.waitForSelector('text=/Only then press/'); await shot('check-card'); await win.click('[data-testid=check-yes]'); await win.waitForSelector('text=Step 6 of 6')
+  assert.equal(await win.textContent('[data-testid=check-link]'), 'Online'); await win.click('[data-testid=check-yes]')
+  await win.waitForFunction(() => document.querySelector('[data-testid=check-report]')?.textContent.includes('TILL EQUIPMENT REPORT'))
+  const reportText = await win.textContent('[data-testid=check-report]'); await shot('check-report')
+  for (const part of ['Corner Shop Ltd - Till 2', `Till version: ${require(path.join(dir, 'package.json')).version}`, 'Receipt printer: Worked', 'Cash drawer: DID NOT WORK', 'Barcode scanner: Worked (', 'Customer display: Not fitted on this till', 'Card machine routine: Worked', 'Internet: Worked', 'Printer: network, 192.168.1.50 port 9100', 'Cash drawer: on the printer, pin 2, 50 ms pulse', 'Last print job took: ', 'Internet: Online. Waiting to send: 0.']) assert.ok(reportText.includes(part), 'equipment report is missing: ' + part + '\n' + reportText)
+  assert.ok(!/123456|567890|\u00a3\d/.test(reportText)); assert.match(await win.textContent('[data-testid=check-summary]'), /Some things did not work/)
+  checkJobs = jobs().length; await win.click('[data-testid=check-print]'); await win.waitForSelector('text=Report printed.'); assert.ok(jobs()[checkJobs].includes('TILL EQUIPMENT REPORT'))
+  await win.click('[data-testid=check-save]'); await win.waitForSelector('[data-testid=check-saved] >> text=/Saved on the Desktop: Till equipment report/')
+  const savedReport = fs.readFileSync(path.join(desktop, fs.readdirSync(desktop)[0]), 'utf8'); assert.ok(savedReport.includes('Cash drawer: DID NOT WORK') && savedReport.includes('\r\n'))
+  await win.click('[data-testid=check-close]'); await win.waitForSelector('[data-testid=check]', { state: 'detached' }); assert.match(await win.textContent('[data-testid=check-status]'), /Checked on .*Not working: cash drawer\./)
+  step('equipment check: one step per screen, "No" shows what to try and lets them retry; the report lists every answer and setting, prints, and saves to the Desktop')
+  await win.click('text=Back to till')
 
   // ----- v0.20.0: the customer display on a second screen -----
   await openSetup(); await win.waitForSelector('[data-testid=display-kind]')

@@ -9,6 +9,7 @@ import { SignInForm } from './SignIn'
 import { signOutQuietly } from './Till'
 import { CardMachineCard, DrawerCard, PrinterCard, ReceiptDetailsCard } from './Hardware'
 import { DisplayCard, ScannerCard } from './Equipment'
+import { EquipmentCheckCard } from './EquipmentCheck'
 import { StaffCard } from './StaffCard'
 import { OffersCard } from './OffersCard'
 import { AgeCard, ButtonsCard } from './ButtonsCard'
@@ -37,6 +38,7 @@ export function Setup(props: {
   buttons: QuickButton[]
   packs: Pack[]
   index: ProductIndex | null
+  startCheck?: boolean // opened from the "Equipment not checked yet" note: go straight into the check
   onBack: () => void
   onSync: () => Promise<void>
   onDisconnected: () => void
@@ -93,6 +95,8 @@ export function Setup(props: {
       </header>
 
       {error && <p className="error" role="alert">{error}</p>}
+
+      <EquipmentCheckCard link={status.link} waiting={status.waiting} index={props.index} autoStart={props.startCheck} />
 
       <section className="card wide">
         <h2>Connection</h2>

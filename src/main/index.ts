@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { LocalDb } from './db'
 import { registerHardware } from './hardware'
 import { registerDisplay } from './display'
+import { registerEquipment } from './equipment'
 import type { Binding, ParkedSale } from '../shared/local'
 import type { Product } from '../shared/products'
 import type { SaleDraft } from '../shared/sale'
@@ -119,6 +120,7 @@ function registerLocalStorage(): void {
   ipcMain.handle('local:setParked', (_e, parked: ParkedSale[]) => db.setParked(Array.isArray(parked) ? parked.slice(0, 20) : []))
   ipcMain.handle('local:markOtherSynced', (_e, id: string) => db.markOtherSynced(id))
   ipcMain.handle('local:markOtherRefused', (_e, id: string, reason: string) => db.markOtherRefused(id, reason))
+  registerEquipment(() => db)
   customerDisplay = registerDisplay(() => db, () => mainWindow)
   registerHardware(() => db, () => mainWindow ?? undefined, () => customerDisplay?.refresh())
 }

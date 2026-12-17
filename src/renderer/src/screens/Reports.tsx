@@ -34,7 +34,11 @@ function MoneyPad({ value, onChange, onEnter }: { value: string; onChange: (v: s
 }
 
 // Shown when no trading day is open: the cashier says how much cash is in the drawer, and the day begins.
-export function StartDay({ tools, onStarted, onReports, update }: { tools: TillTools; onStarted: (day: DayInfo) => void; onReports: () => void; update?: UpdateState | null }) {
+export function StartDay({ tools, onStarted, onReports, update, equipmentChecked, onEquipment }: {
+  tools: TillTools; onStarted: (day: DayInfo) => void; onReports: () => void; update?: UpdateState | null
+  equipmentChecked?: boolean // false = the equipment check has never been finished on this PC
+  onEquipment?: () => void
+}) {
   const [typed, setTyped] = useState('')
   const [error, setError] = useState<string | null>(null)
 
@@ -59,6 +63,10 @@ export function StartDay({ tools, onStarted, onReports, update }: { tools: TillT
         {error && <p className="error" role="alert">{error}</p>}
         <button className="primary take" onClick={() => void start()}>Start the day</button>
         <button onClick={onReports}>Past reports</button>
+        {/* A reminder only: it never stops the day being started. */}
+        {equipmentChecked === false && onEquipment && (
+          <button className="gate-note" onClick={onEquipment} data-testid="equipment-note">Equipment not checked yet<small className="muted"> · check the printer, drawer and scanner (5 minutes)</small></button>
+        )}
       </div>
     </main>
   )

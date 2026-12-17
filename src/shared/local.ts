@@ -39,6 +39,7 @@ export type LocalState = {
   waiting: number // sales saved here, not yet sent to the database
   refused: number // of those, how many the database turned down on the last try
   lastRefusal: string | null
+  lastSentAt: string | null // when anything last reached the shop's database
 }
 
 export type PendingSale = { id: string; record: SaleRecord }

@@ -34,7 +34,7 @@ afterEach(() => {
 
 describe('local storage', () => {
   it('starts empty and unconnected', () => {
-    expect(db.getState()).toEqual({ binding: null, productCount: 0, productsSyncedAt: null, waiting: 0, refused: 0, lastRefusal: null })
+    expect(db.getState()).toEqual({ binding: null, productCount: 0, productsSyncedAt: null, waiting: 0, refused: 0, lastRefusal: null, lastSentAt: null })
     expect(() => db.saveSale(draft())).toThrow(/not connected/)
   })
 

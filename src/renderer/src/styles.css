@@ -313,3 +313,17 @@ input:focus-visible, button:focus-visible, select:focus-visible, textarea:focus-
 .faults b { color: var(--text, #0f172a); }
 .three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .three select, .add-offer select { width: 100%; min-width: 0; }
+
+/* The equipment check: one step per screen, big buttons */
+.tender.check { width: min(760px, 100%); max-height: 100%; overflow-y: auto; gap: 12px; }
+.check .big { font-size: 1.2rem; margin: 4px 0; }
+.check-do { min-height: 68px; font-size: 1.15rem; font-weight: 700; background: var(--brand-soft); border-color: var(--brand); color: var(--brand); }
+.check-answers { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.check-answers button { min-height: 68px; font-size: 1.05rem; }
+.check-skip { min-height: 60px; }
+.check-help { background: #fffbeb; border: 1px solid #fcd34d; border-radius: 12px; padding: 12px 14px; display: grid; gap: 8px; }
+.check-help p { margin: 0; }
+.check-list { margin: 0; padding-left: 22px; display: grid; gap: 6px; font-size: 1.05rem; }
+.check .paper { max-height: 300px; overflow-y: auto; }
+.check-card { border: 2px solid var(--brand); }
+.gate-note { background: #fffbeb; border-color: #fcd34d; color: #92400e; font-size: 0.9rem; min-height: 48px; }
