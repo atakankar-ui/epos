@@ -149,6 +149,36 @@ Build one phase at a time and end each with: what was built, what to test, decis
   record (`record.noVat`), counted in `report.noVat` (the report stays `version: 1`), shown on the Dashboard and
   fixed in Setup with `setVat` (changes only `vat_code`; `fixProduct` would also rename the product).
 
+- **v0.20.1** (fixes from the ten-area audit of 18 Dec 2026, `docs/backlog.md` has what is left; no database change):
+  - **Sending cannot jam.** Trading days are a strict queue (`pendingDays`: open, close, open… one at a time;
+    a refused front row holds the rest for 5 minutes). A `day_close` counts as sent only if the database row
+    really closed (`closeDay` in `lib/sync.ts` reads it back; zero rows changed is NOT success). A `day_open`
+    refused by `day_sessions_one_open_idx` runs `clearStuckDay`: a day this till closed whose closing was lost
+    is closed with its real report, a day this till has never heard of (a restore on a new PC) is closed with
+    none. Sales and refunds wait for their day's opening. Lines for a product since deleted are resent with
+    `product_id` null. HTTP 5xx/408/429 and timeouts are "try later", not a refusal. Every request times out at
+    30 s (`lib/supabase.ts`). `test/sync-days.test.ts` runs the real `syncOnce` against a stand-in database.
+  - **A scan is never money and a key never presses a button.** `lib/scanFilter.ts` (the scan recogniser as a
+    key filter) is used by `Tender`, `MoneyPad` and `PinPad`: a burst at scanner speed is ignored there. On the
+    change page a scan becomes the next sale's first item (`onFinished(done, code)`, `nextScan` in Selling).
+    `App.tsx` has a capture-phase guard: outside text boxes Enter, Space and Tab have no default action, and a
+    tapped button blurs at once. Selling's key handler is set up once and reads the latest state through a ref
+    (`live`), so a re-render cannot cancel the no-Enter scan timer. Cash more than £500 over the total and a
+    float over £1,000 are questioned.
+  - **Tests type PINs and amounts with `{ delay: 45 }`**: six or more keys at Playwright speed are a scan.
+  - **Installed till**: no application menu, `devTools: false`, and `shared/keys.ts` `blockedKey` swallows
+    reload, close, zoom, print and developer-tool keys (F11 stays). Unpackaged runs keep them.
+  - **PIN tries** are kept per staff member in `localStorage` (`lib/pinTries.ts`): 5 wrong = 30 s, doubling to
+    15 minutes; closing the pad or restarting does not reset them.
+  - **A damaged `till.sqlite`** is moved aside (`till-damaged-<time>.sqlite`) and the till opens on a fresh file
+    with a message (`startProblem` in `app:info`). Restore proves the file first (opened as a till on a trial
+    copy plus `pragma integrity_check`) and puts the old file back if the new one will not open. `afterRestore`
+    moves all three number runs at least a full jump, even unused ones, and clears `parked` and `equipment_check`.
+  - **A manager's approval covers its quantity**: raising the quantity on a line with a price override or a
+    discount asks for a manager again and logs it.
+  - **Connecting** shows "Connect this PC to <shop>?" before registering anything; a till registered by a
+    failed attempt is reused (`till.halfConnected` in `localStorage`).
+
 - **Staff** (`shared/staff.ts`, `lib/staff.ts`, `screens/StaffCard.tsx`): rows in `staff` (Buyer-only to change),
   PIN stored as PBKDF2-SHA256 salt + hash, cached in local meta `staff` for offline checks. With no staff the till
   opens without a PIN and manager-only actions are refused; once any exist `StaffGate` locks the till.

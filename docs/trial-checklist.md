@@ -1,4 +1,4 @@
-# Till trial checklist (v0.20.0)
+# Till trial checklist (v0.20.1)
 
 For proving the till on the real equipment before relying on it. The equipment itself is proved by the till's
 own **Check this till's equipment** (section 3): do that first, and send its report to Atakan. The rest of this
@@ -63,6 +63,9 @@ Start the day page, **Equipment not checked yet** (or Dashboard, Setup, first ca
 - [ ] If the till has a customer display: each item and the total show on it as you scan.
 
 ## 6. Paying
+
+- [ ] With the Cash page open, scan a product: the till says the scan was ignored. Nothing is added and no
+      sale is made. On the change page, scan the next customer's first item: it is in the new basket.
 
 - [ ] **Cash**, **Exact**: the drawer opens at once (before the receipt has finished), the receipt prints.
       **Seconds from pressing Exact to the drawer opening: ….**

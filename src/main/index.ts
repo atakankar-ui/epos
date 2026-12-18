@@ -1,12 +1,14 @@
 // The Windows program. It opens one window and shows the till screen in it.
 // Later phases add the local database, the receipt printer and the cash drawer here.
-import { app, BrowserWindow, ipcMain, shell } from 'electron'
-import { join } from 'node:path'
+import { app, BrowserWindow, ipcMain, Menu, shell } from 'electron'
+import { basename, join } from 'node:path'
+import { existsSync, renameSync } from 'node:fs'
 import { LocalDb } from './db'
 import { registerHardware } from './hardware'
 import { registerDisplay } from './display'
 import { registerEquipment } from './equipment'
 import { registerBackup } from './backup'
+import { blockedKey } from '../shared/keys'
 import type { Binding, ParkedSale } from '../shared/local'
 import type { Product } from '../shared/products'
 import type { SaleDraft } from '../shared/sale'
@@ -37,6 +39,9 @@ function createWindow(): void {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      // On an installed till the developer tools do not exist at all: from them anyone at the keyboard
+      // could open the drawer or rewrite the staff list with no PIN.
+      devTools: !app.isPackaged,
     },
   })
 
@@ -48,8 +53,11 @@ function createWindow(): void {
     if (app.isPackaged) win.maximize() // an installed till fills the screen; F11 makes it truly full-screen
     win.show()
   })
-  win.webContents.on('before-input-event', (_event, input) => {
+  win.webContents.on('before-input-event', (event, input) => {
     if (input.type === 'keyDown' && input.key === 'F11') win.setFullScreen(!win.isFullScreen())
+    // Keys that would reload the page (throwing the basket away with no void entry), close the till, zoom
+    // it or open the developer tools do nothing on an installed till. F11 (full screen) is the only one kept.
+    if (app.isPackaged && blockedKey(input)) event.preventDefault()
   })
 
   // Links never open inside the till window.
@@ -69,6 +77,7 @@ function createWindow(): void {
 ipcMain.handle('app:info', () => ({
   version: app.getVersion(),
   platform: process.platform,
+  startProblem,
 }))
 
 // Only one copy of the till may run on a PC: two would fight over the same sales file.
@@ -77,11 +86,41 @@ if (!app.requestSingleInstanceLock()) app.quit()
 let db: LocalDb
 let customerDisplay: ReturnType<typeof registerDisplay> | null = null
 
+// If the till's own file cannot be opened (a bad disk, a power cut on cheap hardware), it is moved aside,
+// never deleted, and the till starts on a fresh file and says so. Before v0.20.1 the till then started
+// with no window at all.
+let startProblem: string | null = null
+function openTillFile(file: string): LocalDb {
+  try {
+    return new LocalDb(file)
+  } catch (err) {
+    const aside = join(app.getPath('userData'), `till-damaged-${Date.now()}.sqlite`)
+    try {
+      if (existsSync(file)) renameSync(file, aside)
+      for (const extra of ['-wal', '-shm']) if (existsSync(file + extra)) renameSync(file + extra, aside + extra)
+    } catch { /* if it cannot even be moved, the fresh open below fails too and is reported */ }
+    startProblem = `The till's own file of sales could not be opened (${(err as Error).message}). It has been set aside as ${basename(aside)}, not deleted. This till is now empty: put the newest backup back with "Restore this till from a backup" below, and tell Atakan.`
+    return new LocalDb(file)
+  }
+}
+
 function registerLocalStorage(): void {
   const file = join(app.getPath('userData'), 'till.sqlite')
-  db = new LocalDb(file)
+  db = openTillFile(file)
   // Putting a backup back: close the file, swap it, open it again. Everything else asks for `db` afresh each time.
-  const backups = registerBackup(() => db, (swap) => { db.close(); try { swap() } finally { db = new LocalDb(file) } }, () => mainWindow)
+  const backups = registerBackup(() => db, (swap, undo) => {
+    db.close()
+    try {
+      swap()
+      db = new LocalDb(file)
+    } catch (err) {
+      // The file put in place would not open: put back what was there, and say why.
+      try { undo() } catch { /* nothing more can be done here */ }
+      db = openTillFile(file)
+      throw err
+    }
+    startProblem = null
+  }, () => mainWindow)
   ipcMain.handle('local:getState', () => db.getState())
   ipcMain.handle('local:bind', (_e, binding: Binding) => db.bind(binding))
   ipcMain.handle('local:unbind', () => db.unbind())
@@ -106,6 +145,7 @@ function registerLocalStorage(): void {
   ipcMain.handle('local:recentSales', (_e, limit: number) => db.recentSales(limit))
   ipcMain.handle('local:refundedHere', (_e, saleId: string, onlyUnsent: boolean) => db.refundedHere(saleId, !!onlyUnsent))
   ipcMain.handle('local:pendingOther', (_e, limit: number, onlyDayOpens?: boolean, force?: boolean) => db.pendingOther(limit, !!onlyDayOpens, !!force))
+  ipcMain.handle('local:dayForRepair', (_e, dayId: string) => db.dayForRepair(dayId))
   ipcMain.handle('local:currentDay', () => db.currentDay())
   ipcMain.handle('local:openDay', (_e, input: Parameters<LocalDb['openDay']>[0]) => db.openDay(input))
   ipcMain.handle('local:closeDay', (_e, input: Parameters<LocalDb['closeDay']>[0]) => {
@@ -134,6 +174,9 @@ function registerLocalStorage(): void {
 }
 
 void app.whenReady().then(() => {
+  // No menu bar on an installed till: Electron's default one carries Reload, Close, Zoom and "Toggle
+  // Developer Tools", each with a keyboard shortcut.
+  if (app.isPackaged) Menu.setApplicationMenu(null)
   registerLocalStorage()
   startWindowsHelper(join(app.getPath('userData'), 'helper'))
   registerUpdates()

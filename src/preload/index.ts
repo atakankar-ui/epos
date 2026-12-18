@@ -41,6 +41,7 @@ const local: LocalApi = {
   getParked: () => ipcRenderer.invoke('local:getParked'),
   setParked: (parked) => ipcRenderer.invoke('local:setParked', parked),
   upsertProduct: (product) => ipcRenderer.invoke('local:upsertProduct', product),
+  dayForRepair: (dayId) => ipcRenderer.invoke('local:dayForRepair', dayId),
   markOtherSynced: (id) => ipcRenderer.invoke('local:markOtherSynced', id),
   markOtherRefused: (id, reason) => ipcRenderer.invoke('local:markOtherRefused', id, reason),
 }
@@ -94,7 +95,7 @@ const updates: UpdatesApi = {
 }
 
 const till = {
-  appInfo: (): Promise<{ version: string; platform: string }> => ipcRenderer.invoke('app:info'),
+  appInfo: (): Promise<{ version: string; platform: string; startProblem: string | null }> => ipcRenderer.invoke('app:info'),
   local,
   hardware,
   display,

@@ -1,11 +1,13 @@
 // Taking the money: cash (with change), card on the shop's own card machine, or part of each.
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { createScanFilter, SCAN_IGNORED } from '../lib/scanFilter'
 import { cashSuggestions, formatPence, keyedPence } from '../../../shared/money'
 import type { Tender as TenderType } from '../../../shared/sale'
 import { failureWords } from '../../../shared/hardware'
 import type { PayProgress } from '../../../shared/customerView'
 
 const KEYS = ['7', '8', '9', '4', '5', '6', '1', '2', '3', '0', '00', 'C']
+const MAX_OVER_PENCE = 50_000 // £500 more than the amount to pay
 
 type Done = { receiptNo: string; saleId: string; method: 'cash' | 'card'; changePence: number }
 // A payment already taken towards this sale.
@@ -22,7 +24,9 @@ export function Tender(props: {
   // Tells the customer display where the payment has got to. It never affects the payment.
   onProgress?: (progress: PayProgress) => void
   onBack: () => void // nothing was paid: back to the basket
-  onFinished: (done: Done & { summary: string }) => void // paid and saved: next customer
+  // Paid and saved: next customer. `scanned` = a barcode scanned while the change page was still showing:
+  // it belongs to the next customer's basket.
+  onFinished: (done: Done & { summary: string }, scanned?: string) => void
 }) {
   const { totalPence, online } = props
   const cashback = props.cashbackPence ?? 0
@@ -92,7 +96,10 @@ export function Tender(props: {
   }, [busy, parts, props])
 
   const takeCash = useCallback((tenderedPence: number) => {
-    if (tenderedPence >= duePence) void settle({ method: 'cash', amountPence: duePence }, tenderedPence)
+    if (tenderedPence < duePence) return
+    // Nobody hands over hundreds of pounds more than the bill: that is a slip of the finger, or a barcode.
+    if (tenderedPence - duePence > MAX_OVER_PENCE) return setError(`${formatPence(tenderedPence)} is far more than the ${formatPence(duePence)} to pay. Press C and type what the customer gave.`)
+    void settle({ method: 'cash', amountPence: duePence }, tenderedPence)
   }, [duePence, settle])
 
   function partCash() {
@@ -109,12 +116,28 @@ export function Tender(props: {
     setEntry('')
   }
 
-  // Keyboard and scanner: digits are cash given; a scan must never add items while paying.
+  // Keyboard: typed digits are cash given. A scan is never money and never confirms anything: its keys
+  // arrive at scanner speed, are recognised, and are thrown away (the digits it had begun to type are
+  // taken back out). The one exception is the change page, where a scan is the next customer's first item.
+  const filter = useRef(createScanFilter())
+  const beforeBurst = useRef('')
+  const entryRef = useRef('')
+  entryRef.current = entry
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       event.stopPropagation()
-      if (done) { if (event.key === 'Enter') props.onFinished(done); return }
+      const key = filter.current.feed(event)
+      if (key.kind !== 'key') event.preventDefault()
+      if (done) {
+        const scan = key.kind === 'scan' ? key.scan : key.before
+        if (scan) return props.onFinished(done, scan.valid ? scan.code : undefined)
+        if (key.kind === 'key' && event.key === 'Enter') props.onFinished(done)
+        return
+      }
       if (busy || cardAmount !== null || undoing) return // "approved?" is answered by button only
+      if (key.kind === 'hold') { if (key.confirmed) { setEntry(beforeBurst.current); setError(SCAN_IGNORED) } return }
+      if (key.kind === 'scan') return setError(SCAN_IGNORED)
+      if (key.begins) beforeBurst.current = entryRef.current
       if (/^\d$/.test(event.key)) setEntry((e) => (e + event.key).slice(0, 7))
       else if (event.key === 'Backspace') setEntry((e) => e.slice(0, -1))
       else if (event.key === 'Enter') { event.preventDefault(); if (enough) takeCash(given) }

@@ -32,6 +32,7 @@ const products = [
   { id: 'a7', name: 'Daily Mirror', till_name: null, barcode: null, retail_price: 1.3, vat_rate: 0 },
   { id: 'a8', name: 'Smirnoff Vodka 70cl', till_name: null, barcode: '555', retail_price: 16.99, vat_rate: 0.2, min_age: null },
   { id: 'a9', name: 'Glens Vodka 35cl', till_name: null, barcode: '556', retail_price: 9.99, vat_rate: 0.2, min_age: null },
+  { id: 'a10', name: 'Six Digit', till_name: null, barcode: '654321', retail_price: 2, vat_rate: 0 },
 ]
 for (let i = products.length; i < 2304; i++) products.push({ id: `f${String(i).padStart(5, '0')}`, name: `Filler product ${i}`, till_name: null, barcode: String(9000000000000 + i), retail_price: 1, vat_rate: null })
 
@@ -154,7 +155,7 @@ const waitingIs = (n, timeout = 10000) => win.waitForFunction((n) => (document.q
 const setNet = async (online) => { server.offline = !online; await win.evaluate((e) => window.dispatchEvent(new Event(e)), online ? 'online' : 'offline') }
 const because = async (reason) => { await win.click(`.approval >> text="${reason}"`); await win.waitForSelector('.approval', { state: 'detached' }); await win.waitForTimeout(250) } // the log entry is written, then the screen changes
 const audits = (action) => [...server.rows.audit_log.values()].filter((a) => a.action === action)
-const pin = async (digits) => { await win.keyboard.type(digits); await win.keyboard.press('Enter') }
+const pin = async (digits) => { await win.keyboard.type(digits, { delay: 45 }); await win.keyboard.press('Enter') } // typed at a person's speed: the PIN pad ignores anything arriving as fast as a scanner
 const openSetup = async () => { await win.click('.topbar >> text=Dashboard'); await win.click('[data-testid=dash-setup]') }
 const totalIs = (t) => win.waitForFunction((t) => document.querySelector('[data-testid=total]')?.textContent === t, t, { timeout: 10000 })
 const saved = () => win.waitForFunction(() => document.querySelector('.message')?.textContent.includes('Sale saved'))
@@ -167,7 +168,13 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   await win.fill('input[type=email]', 'owner@example.com')
   await win.fill('input[type=password]', 'x')
   await win.click('button[type=submit]')
+  await win.waitForSelector('[data-testid=connect-shop]'); assert.match(await win.textContent('[data-testid=connect-shop]'), /Connect this PC to Corner Test Shop\?/); assert.deepEqual(server.tills.map((t) => t.receipt_prefix), ['T1'])
+  await win.waitForSelector('text=This is a test shop'); await shot('connect'); step('after sign-in the till says which shop it is about to join and registers nothing until that is confirmed')
+  await win.click('[data-testid=connect-yes]')
   await win.waitForSelector('text=Start the day', { timeout: 20000 })
+  await scan('5000112637922'); await win.waitForSelector('[data-testid=scan-ignored]'); assert.equal(await win.textContent('[data-testid=money]'), '£0.00'); assert.equal(server.rows.day_sessions.size, 0); assert.equal(await win.locator('.sell').count(), 0)
+  step('a barcode scanned on the Start the day page is not a float and does not start the day')
+  await win.keyboard.type('150000', { delay: 45 }); await win.click('button:has-text("Start the day")'); await win.waitForSelector('text=/is a very large float/'); assert.equal(server.rows.day_sessions.size, 0); await win.click('.keys >> text="C"'); step('a float over £1,000 is questioned before the day opens')
   await win.waitForSelector('[data-testid=equipment-note]'); await shot('start-day'); step('first start: the Start the day page says the equipment has not been checked yet (it does not stop the day starting)')
   await win.keyboard.type('5000'); assert.equal(await win.textContent('[data-testid=money]'), '£50.00'); await win.keyboard.press('Enter') // Enter starts the day
   await win.waitForSelector('.sell')
@@ -400,6 +407,9 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   assert.deepEqual([...server.rows.refunds.values()].map((r) => [r.method, r.total]), [['cash', 1.49], ['card', 21]]); step('card refund: manager allows it, cashier does it on the card machine and confirms; saved as a card refund, drawer stays shut')
 
   await win.click('.topbar >> text=Dashboard'); await win.click('[data-testid=dash-lock]'); await win.waitForSelector('text=Who is using the till?')
+  await win.click('.tiles >> text=Bob'); for (let i = 0; i < 5; i++) { await pin('0000'); await win.waitForTimeout(350) }
+  await win.waitForSelector('text=/Too many wrong tries. Wait \\d+ seconds/'); await win.click('.pinpad >> text=Back'); await win.click('.tiles >> text=Bob'); await win.waitForSelector('text=/Too many wrong tries. Wait \\d+ seconds/')
+  await pin('5678'); await win.waitForTimeout(500); assert.equal(await win.locator('.sell').count(), 0); await win.click('.pinpad >> text=Back'); step('five wrong PINs lock that person out, and closing the PIN pad and opening it again does not give a fresh set of guesses')
   await win.click('.tiles >> text=Amy'); await pin('123456'); await win.waitForSelector('.sell')
   await scan('5000112637922'); await win.keyboard.type('50'); await win.click('.actions >> text=Price'); await win.waitForSelector('text=Allowed by Amy'); await because('Damaged packaging')
   assert.equal(await total(), '£0.50'); await win.click('text=Void sale'); await because('Scanned by mistake'); step('lock the till; a manager signed in changes a price with a reason but no second PIN')
@@ -420,7 +430,7 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
 
   await win.click('.reasons >> text=Z report'); await win.waitForSelector('text=Z report: count the cash'); await shot('z-count')
   await win.keyboard.type(String(5000 + cashP - 149 + 100)); await win.click('.approval >> text=Next')
-  await win.waitForSelector("text=Z report: the card machine's total"); await win.keyboard.type(String(cardP - 2100)); await win.click('text=Close the day')
+  await win.waitForSelector("text=Z report: the card machine's total"); await win.waitForTimeout(200); await win.keyboard.type(String(cardP - 2100)); await win.click('text=Close the day')
   await win.waitForSelector('text=The day is closed. Start a new day when you are ready to sell again.'); await win.waitForSelector('text=Report printed.')
   const zText = await win.textContent('[data-testid=report]'); assert.ok(zText.includes('Z REPORT') && /Over by\s+£1\.00/.test(zText) && zText.includes('They match')); await shot('z-report')
   assert.ok(jobs()[jobs().length - 1].includes('Z REPORT'))
@@ -601,6 +611,28 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   assert.ok(/Paid out \(1\)\s+-£15\.00/.test(xCash) && /Lifted to the safe \(1\)\s+-£20\.00/.test(xCash) && /Cashback given \(1\)\s+-£10\.00/.test(xCash), xCash)
   await win.click('.report >> text=Back'); await win.click('.tender >> text=Close'); step('X report: paid out, lift and cashback are taken off what should be in the drawer')
 
+  // ----- v0.20.1: a scan or a key can never be money, and can never press a button -----
+  const salesBefore = server.rows.sales.size
+  await scan('5000112637922'); await win.click('.pay.by-cash'); await scan('0012345678905')
+  await win.waitForSelector('.tender [role=alert] >> text=/That was a scan, so it was ignored here/'); assert.equal((await win.textContent('[data-testid=change-line]')).trim(), ''); assert.equal(await win.locator('[data-testid=change]').count(), 0)
+  await win.waitForTimeout(300); assert.equal(server.rows.sales.size, salesBefore); step('a barcode scanned on the cash payment page is not cash and does not complete the sale')
+  await win.keyboard.type('99999', { delay: 45 }); await win.keyboard.press('Enter'); await win.waitForSelector('.tender [role=alert] >> text=/is far more than the £1.49 to pay/'); assert.equal(await win.locator('[data-testid=change]').count(), 0); await win.click('.tender .keys >> text="C"'); step('cash given that is hundreds of pounds over the total is questioned, not accepted')
+  await win.click('.quick >> text=Exact'); await win.waitForSelector('[data-testid=change]'); await scan('0012345678905'); await totalIs('£1.20'); // (the "Sale saved" message is replaced at once by the new item, as on any scan) assert.match((await lines())[0], /^1 White Bread 800g/)
+  await win.click('text=Void sale'); await because('Scanned by mistake'); await waitingIs(0); assert.equal(server.rows.sales.size, salesBefore + 1); step('a barcode scanned while the change page is showing becomes the first item of the next sale, not a lost scan')
+  await scan('5000112637922'); await win.click('.actions >> text=+ 1'); await totalIs('£2.98'); await win.waitForFunction(() => document.activeElement === document.body, null, { timeout: 3000 })
+  await win.evaluate(() => [...document.querySelectorAll('.actions button')].find((b) => b.textContent === '+ 1').focus())
+  await win.keyboard.press('Enter'); await win.keyboard.press('Space'); await win.keyboard.press('Tab'); await win.waitForTimeout(150); assert.equal(await total(), '£2.98'); assert.equal(await win.evaluate(() => document.activeElement?.textContent), '+ 1')
+  step('a tapped button gives up the focus at once; and even with the focus forced onto a button, Enter, Space and Tab do not press it or move on')
+  await scan('7777'); await win.waitForSelector('text=No product with barcode 7777'); await win.evaluate(() => [...document.querySelectorAll('.actions button')].find((b) => b.textContent === '+ 1').focus())
+  await scan('7777'); await win.keyboard.press('Space'); await win.waitForTimeout(150); assert.equal(await total(), '£2.98'); await win.click('.approval button:has-text("Cancel")'); await win.waitForSelector('.approval', { state: 'detached' }); await win.waitForTimeout(150)
+  await win.click('text=Void sale'); await because('Scanned by mistake'); step('with a pop-up open, a second scan changes nothing behind it')
+  await win.keyboard.type('654321'); await win.waitForTimeout(350); await totalIs('£2.00'); await win.click('text=Void sale'); await because('Scanned by mistake'); step('a 6-digit barcode from a scanner that sends no Enter is added straight away, not one scan late')
+  const overridesBefore = audits('price_override').length
+  await scan('5000112637922'); await win.keyboard.type('99'); await win.click('.actions >> text=Price'); await win.waitForSelector('text=Allowed by Amy'); await because('Damaged packaging'); await totalIs('£0.99')
+  await win.click('.actions >> text=+ 1'); await totalIs('£1.98'); await win.click('.actions >> text=− 1'); await totalIs('£0.99'); await waitingIs(0)
+  const raised = audits('price_override').slice(overridesBefore); assert.deepEqual(raised.map((a) => [a.reason, a.details.quantity_to ?? null, a.approved_by]), [['Damaged packaging', null, 'staff-1'], ['Quantity raised on a reduced line', 2, 'staff-1']])
+  await win.click('text=Void sale'); await because('Scanned by mistake'); step('selling more of a line at a manager-approved price needs the manager again and its own log entry; selling fewer does not')
+
   // ----- v0.20.0: the scanner on a real one's terms (Tab endings, the search box, letters, extra characters) -----
   const scanTab = async (code) => { await win.keyboard.type(code); await win.keyboard.press('Tab') }
   await scanTab('5000112637922'); await totalIs('£1.49'); await scanTab('5000112637922'); await totalIs('£2.98')
@@ -650,7 +682,7 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
 
   // ----- v0.20.0: VAT honesty -----
   await scan('444'); await win.click('.pay.by-cash'); await win.click('.quick >> text=Exact'); await win.waitForSelector('text=Receipt printed.'); await win.click('text=Next customer'); await saved(); await waitingIs(0)
-  const tinSale = [...server.rows.sales.values()].find((x) => x.receipt_no === 'T2-000016'); assert.equal(tinSale.noVat, undefined); assert.equal(tinSale.vat_total, 0)
+  const tinSale = [...server.rows.sales.values()].sort((a, b) => b.receipt_seq - a.receipt_seq)[0]; assert.equal(tinSale.noVat, undefined); assert.equal(tinSale.vat_total, 0)
   await win.click('.topbar >> text=Dashboard'); await win.waitForSelector('[data-testid=dash-novat]'); assert.match(await win.textContent('[data-testid=dash-novat]'), /Sold today with no VAT rate5sold at 0% VAT \(£4\.49\)/); await shot('dash-novat')
   await win.click('[data-testid=dash-reports]'); await win.click('.reasons >> text=X report'); await win.waitForSelector('[data-testid=report]'); assert.match(await win.textContent('[data-testid=report]'), /Items with no VAT rate: 5\s+\(£4\.49\)/)
   await win.click('.report >> text=Back'); await win.click('.tender >> text=Close'); step('a VAT-registered shop: the Dashboard and the X report count what was sold with no VAT rate (still sold at 0%, and not sent as anything else)')
@@ -698,9 +730,9 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   fs.rmSync(printJobs, { recursive: true, force: true }) // the printer "breaks"
   await scan('5000112637922'); await win.click('.pay.by-cash'); await win.click('.quick >> text=Exact')
   await win.waitForSelector('text=/The sale is saved, but the printer did not respond/'); await shot('printer-failed')
-  await win.click('text=Next customer'); await saved(); assert.match(await message(), /Receipt T2-000019/); await waitingIs(0)
-  assert.equal([...server.rows.sales.values()].find((x) => x.receipt_no === 'T2-000019').day_session_id, [...server.rows.day_sessions.values()][1].id)
-  assert.equal(server.rows.sales.size, 19); step('printer broken: the sale is still saved and sent, and the cashier is told the receipt did not print')
+  await win.click('text=Next customer'); await saved(); assert.match(await message(), /Receipt T2-000020/); await waitingIs(0)
+  assert.equal([...server.rows.sales.values()].find((x) => x.receipt_no === 'T2-000020').day_session_id, [...server.rows.day_sessions.values()][1].id)
+  assert.equal(server.rows.sales.size, 20); step('printer broken: the sale is still saved and sent, and the cashier is told the receipt did not print')
   await openSetup()
 
   // ----- disconnect -----
@@ -714,8 +746,16 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   assert.equal(await win.locator('[data-testid=restore-go]').isDisabled(), true); await win.fill('[data-testid=restore-word]', 'RESTORE'); await win.click('[data-testid=restore-go]')
   await win.waitForSelector('text=Who is using the till?', { timeout: 20000 }); assert.match(await win.textContent('.topbar'), /Corner Test Shop.*Till 2/)
   await win.click('.tiles >> text=Amy'); await pin('123456'); await win.waitForSelector('.sell')
-  assert.match(await sellCola(), /Receipt T2-100001/); assert.ok(fs.readdirSync(profile).some((f) => f.startsWith('till-before-restore-')))
+  assert.match(await sellCola(), /Receipt T2-200001/); assert.ok(fs.readdirSync(profile).some((f) => f.startsWith('till-before-restore-')))
   step('restore: a file that is not a backup is refused; a real one brings the till back with its staff and its open day, what was there is moved aside, and receipt numbers jump clear of anything sold since')
+
+  // ----- v0.20.1: a damaged sales file -----
+  await app.close()
+  fs.writeFileSync(path.join(profile, 'till.sqlite'), 'this is not a database, as after a bad disk or a power cut')
+  await launch()
+  await win.waitForSelector('[data-testid=start-problem]', { timeout: 20000 }); assert.match(await win.textContent('[data-testid=start-problem]'), /could not be opened.*set aside as till-damaged-\d+\.sqlite, not deleted/)
+  assert.ok(fs.readdirSync(profile).some((f) => /^till-damaged-\d+\.sqlite$/.test(f))); await win.waitForSelector('[data-testid=restore-choose]'); await shot('start-problem')
+  step('a damaged sales file: the till still opens, says what happened, keeps the damaged file, and offers to put a backup back')
 
   assert.deepEqual(errors, [], 'page errors: ' + errors.join('; '))
   await app.close()

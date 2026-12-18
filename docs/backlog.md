@@ -80,3 +80,69 @@ Still not part of v1.0: link to a card machine, email receipts, deposit returns,
 combined Z across tills, stock control in the back office, a signed installer (costs money each year: Atakan's
 call), and two things that need a database change: stopping every shop login reading staff PIN hashes, and
 refreshing only the products that changed.
+
+## The audit of 18 Dec 2026 (ten areas, on v0.20.0)
+
+What held: across 36,000 sales killed mid-write 60 times no sale was lost or doubled; across 20,000 random sales
+the basket, saved rows, receipt and report never disagreed; no equipment fault can block a sale; no shop can read
+or write another shop's till data; selling stays fast with a year of history.
+
+### Fixed in v0.20.1
+
+- [x] A till could stop sending for good (two Z reports offline; a Z while the sign-in was in another shop;
+      after a restore). A till already stuck heals itself.
+- [x] A scan on the cash page completed the sale as cash; a scan on Start the day opened the day with a huge float.
+- [x] Developer tools, reload and close keys worked on an installed till.
+- [x] Wrong-PIN lock-out reset when the PIN pad was closed.
+- [x] Enter, Space or Tab could press "Yes, approved", "Old enough" or a button under a pop-up.
+- [x] A 6-digit barcode from a scanner with no Enter arrived one scan late.
+- [x] A damaged sales file left the till with no window; a bad restore file could do the same.
+- [x] A manager's price or discount approval could be multiplied by raising the quantity.
+- [x] Connecting registered a till at once, with no "which shop?", and again on "Try again".
+- [x] A sale holding a product since deleted in Retail Aid was stuck half sent; a server hiccup counted as a refusal.
+
+### For v0.20.2 (no database change)
+
+- [ ] Cashback needs no manager and its log entry is written after the sale; the card check can be skipped.
+- [ ] Refunds on multi-buy or discounted lines: the screen total can differ by pence from what is saved, and
+      refunding a line a bit at a time can give back a penny more or less than was paid (round the running
+      total, not each part). VAT in partial refunds likewise.
+- [ ] Refund and no-receipt refund are saved before their log entry (do both in one main-process step).
+      A no-receipt refund never shows a drawer or slip failure.
+- [ ] Backup: always back up after a Z (today it is skipped if today's file exists); write to a temp name then
+      rename; thin out the second-copy folder; run it after the Z has printed and off the main thread; show a
+      failed backup on the Start the day page.
+- [ ] Opening Refund or Receipts reads every sale ever made (`recentSales` orders by `created_at` with no index).
+- [ ] Log entries (voids, paid out, lifts, no sale) are put in a day by the PC clock: stamp them with the day id.
+- [ ] A sale or refund can be saved with no open day (storage does not refuse); a Z whose log entry fails leaves
+      the selling screen up with no day.
+- [ ] Cashiers can see past Z totals in the Reports list and every sale's amount in Receipts.
+- [ ] Equipment: a failure that arrives after "Next customer" is never shown; a hanging COM port delays the
+      drawer and can kill the shared helper; a helper timeout can print twice; typing ":" in the printer address
+      wipes the printer choice.
+- [ ] The whole product list is downloaded every 10 minutes and on every save in Setup (needs `updated_at` on
+      products for a proper fix: database change), with row-offset paging that can drop or double a row.
+- [ ] Rolling back to 0.15.0 and forward again leaves sales out of the index (re-check counts at start-up).
+- [ ] "Build Windows installer" should refuse to run from a branch or to overwrite an existing release.
+- [ ] Smaller: no audit entry for product changes at the till; a demoted manager stays a manager until they
+      lock; lowering a quantity is an unlogged void; auto-lock only runs on the selling screen; reprints of a
+      past Z use today's shop details; voided-line and discount log amounts ignore offers; split-sale card
+      refund not limited to the card part; an offer changing during payment changes the total; the 21st parked
+      sale is dropped; "disk full" shows the wrong words; short codes (under 6) ending in Tab.
+- [ ] The main program trusts whatever the screen sends (staff list, refunds, drawer). With developer tools
+      gone this is no longer reachable from the keyboard, but the PIN check belongs in the main program.
+
+### Needs a database change (propose to Atakan first)
+
+- [ ] A Staff-role login has the same database powers over till records as the till itself (read all sales,
+      insert sales and refunds, register tills). Decide: Buyer-only, or a credential of the till's own.
+- [ ] A Staff login can change `retail_price`, `vat_code` and `min_age` on products.
+- [ ] Staff PIN salt and hash are readable by every login in the shop.
+- [ ] `sale_items.product_id` and `refund_items.product_id` have no same-shop check; `stock_movements` rows are
+      deleted with their product; TRUNCATE grants on four older tables.
+- [ ] Retail Aid's Till reports always shows VAT lines and never the "no VAT rate" line.
+
+### Housekeeping found by the audit
+
+- [ ] Practice tills in real shops: 4 tills across two real shops, each with an open day and practice sales
+      (till rows cannot be deleted by either app). Clear with the practice records, only on Atakan's say-so.

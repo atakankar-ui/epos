@@ -7,7 +7,7 @@ import { basename, join } from 'node:path'
 import { BACKUP_NAME, LocalDb } from './db'
 import { RESTORE_WORD, type BackupInfo, type BackupStatus } from '../shared/backup'
 
-export function registerBackup(getDb: () => LocalDb, reopen: (work: () => void) => void, getWindow: () => BrowserWindow | null): { afterZ: () => void } {
+export function registerBackup(getDb: () => LocalDb, reopen: (swap: () => void, undo: () => void) => void, getWindow: () => BrowserWindow | null): { afterZ: () => void } {
   const folder = join(app.getPath('userData'), 'backups')
 
   const status = (): BackupStatus => {
@@ -84,13 +84,31 @@ export function registerBackup(getDb: () => LocalDb, reopen: (work: () => void) 
     const source = String(file)
     if (!existsSync(source)) throw new Error('That backup file is no longer there.')
     inspect(source)
-    const live = join(app.getPath('userData'), 'till.sqlite')
+    const data = app.getPath('userData')
+    const live = join(data, 'till.sqlite')
+    // Prove the file works as a till before anything is swapped: open a copy the way the till itself
+    // would (which also brings an older file up to date) and have SQLite check every page of it.
+    const trial = join(data, 'restore-trial.sqlite')
+    for (const extra of ['', '-wal', '-shm']) rmSync(trial + extra, { force: true })
+    copyFileSync(source, trial)
+    try {
+      const copy = new LocalDb(trial)
+      try { copy.check() } finally { copy.close() }
+    } catch (err) {
+      for (const extra of ['', '-wal', '-shm']) rmSync(trial + extra, { force: true })
+      throw new Error(`That backup cannot be used: ${(err as Error).message}. Nothing on this till was changed.`)
+    }
+    for (const extra of ['-wal', '-shm']) rmSync(trial + extra, { force: true })
+    // What is here now is moved aside, never deleted.
+    const aside = join(data, `till-before-restore-${Date.now()}.sqlite`)
+    let moved = false
     reopen(() => {
-      // What is here now is moved aside, never deleted.
-      const aside = join(app.getPath('userData'), `till-before-restore-${Date.now()}.sqlite`)
-      if (existsSync(live)) renameSync(live, aside)
+      if (existsSync(live)) { renameSync(live, aside); moved = true }
       for (const extra of ['-wal', '-shm']) rmSync(live + extra, { force: true })
-      copyFileSync(source, live)
+      renameSync(trial, live)
+    }, () => {
+      rmSync(live, { force: true })
+      if (moved) renameSync(aside, live)
     })
     getDb().afterRestore()
     // Start the screen again, as the till that was in the backup.

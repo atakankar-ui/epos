@@ -136,7 +136,7 @@ describe('a till with 100,000 sales', () => {
     expect(copy.summary()).toMatchObject({ shop: 'Test Shop', till: 'Till 1', sales: SALES + 1 })
     expect(copy.findSale('T1-050000')?.sale.id).toBe('sale-50000')
     copy.afterRestore()
-    expect(copy.saveSale(buildSale({ basket: addProduct(emptyBasket, { id: 'x', name: 'X', barcode: null, pricePence: 100, vatRate: 0 }, 'l').basket, orgId: 'org', tillId: 'till', soldAt: new Date(), tender: { method: 'cash', tenderedPence: 100 }, newId: () => crypto.randomUUID() })).sale.receipt_no).toBe('T1-200001') // well clear of anything sold since the backup
+    expect(copy.saveSale(buildSale({ basket: addProduct(emptyBasket, { id: 'x', name: 'X', barcode: null, pricePence: 100, vatRate: 0 }, 'l').basket, orgId: 'org', tillId: 'till', soldAt: new Date(), tender: { method: 'cash', tenderedPence: 100 }, newId: () => crypto.randomUUID() })).sale.receipt_no).toBe('T1-300001') // at least 100,000 clear of anything sold since the backup
     copy.close()
     expect(existsSync(file)).toBe(true)
   }, 120_000)

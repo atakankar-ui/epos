@@ -106,6 +106,14 @@ describe('telling a scan from typing', () => {
     expect(feed(keys).scans.map((s) => s.code)).toEqual(['5000112637922'])
   })
 
+  it('a hiccup after the third character does not split the barcode, but slow first keys are still typing', () => {
+    const keys = [...burst('500', 0, 4), ...burst('0112637922', 8 + 50, 4, 'Enter')] // a 50 ms pause after three fast keys
+    expect(feed(keys).scans.map((s) => s.code)).toEqual(['5000112637922'])
+    const typed = feed([...burst('50', 0, 4), ...burst('00112637922', 4 + 50, 4, 'Enter')]) // only two fast keys before the pause
+    expect(typed.scans.map((s) => s.code)).toEqual(['00112637922'])
+    expect(typed.typed).toBe('50')
+  })
+
   it('two scans one after the other are two scans', () => {
     const out = feed([...burst('5000112637922', 0, 4, 'Enter'), ...burst('0012345678905', 400, 4, 'Tab')])
     expect(out.scans.map((s) => s.code)).toEqual(['5000112637922', '0012345678905'])

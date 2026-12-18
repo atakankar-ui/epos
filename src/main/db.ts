@@ -19,6 +19,10 @@ import { withReceipt, type SaleDraft, type SaleRecord } from '../shared/sale'
 // A record the database refused is tried again at most this often (it used to be every 15 seconds).
 export const RETRY_REFUSED_MS = 5 * 60_000
 
+// A refused record is due again when it was never tried, 5 minutes have passed, someone forced it, or its
+// "last tried" time is in the future (the PC clock was wrong and has been put back).
+const RETRY_RULE = '(last_error is null or ? = 1 or last_tried_at is null or last_tried_at <= ? or last_tried_at > ?)'
+
 export const BACKUP_NAME = /^till-\d{4}-\d{2}-\d{2}\.sqlite$/
 
 export class LocalDb {
@@ -27,6 +31,17 @@ export class LocalDb {
   constructor(file: string, options: { readOnly?: boolean } = {}) {
     this.db = new DatabaseSync(file, options.readOnly ? { readOnly: true } : {})
     if (options.readOnly) return // looking inside a backup: change nothing
+    // If the file turns out to be damaged, let go of it before saying so. On Windows an open file is
+    // locked: a damaged file still held here could not be moved aside or replaced by a backup.
+    try {
+      this.setUp()
+    } catch (err) {
+      try { this.db.close() } catch { /* already closed */ }
+      throw err
+    }
+  }
+
+  private setUp(): void {
     // WAL + FULL: once a save returns, it is on the disk.
     this.db.exec(`
       pragma journal_mode = wal;
@@ -101,9 +116,13 @@ export class LocalDb {
           const rows = page.all(after) as Array<{ n: number; payload: string }>
           if (rows.length === 0) break
           for (const row of rows) {
-            const record = JSON.parse(row.payload) as SaleRecord
-            index.run(record.sale.id, record.sale.receipt_no, record.sale.day_session_id, record.sale.receipt_seq)
-            for (const item of record.items) if (item.product_id && !item.voided) tally.set(item.product_id, (tally.get(item.product_id) ?? 0) + item.quantity)
+            // One unreadable sale must not stop the till from starting: it is left out of the index
+            // (it stays in the file, and is still sent).
+            try {
+              const record = JSON.parse(row.payload) as SaleRecord
+              index.run(record.sale.id, record.sale.receipt_no, record.sale.day_session_id, record.sale.receipt_seq)
+              for (const item of record.items) if (item.product_id && !item.voided) tally.set(item.product_id, (tally.get(item.product_id) ?? 0) + item.quantity)
+            } catch { /* skipped */ }
           }
           after = rows[rows.length - 1].n
         }
@@ -240,12 +259,15 @@ export class LocalDb {
   // Waiting sales: the ones never refused first, oldest first, then refused ones, least recently tried
   // first. So a pile of refused sales can never stand in front of good ones. A refused sale is offered
   // again at most every 5 minutes, unless `force` (someone pressed "Send and update now").
+  // A sale is held back while its own trading day's opening has not reached the database: the database
+  // would only refuse it.
   pendingSales(limit: number, force = false, now = new Date()): PendingSale[] {
     const rows = this.db.prepare(`
       select id, payload from sales
-      where synced_at is null and (last_error is null or ? = 1 or last_tried_at is null or last_tried_at <= ?)
+      where synced_at is null and ${RETRY_RULE}
+        and not exists (select 1 from sale_index i join outbox d on d.id = 'open:' || i.day_id where i.sale_id = sales.id and d.synced_at is null)
       order by (last_error is not null), case when last_error is null then receipt_seq end, last_tried_at, receipt_seq limit ?`,
-    ).all(force ? 1 : 0, new Date(now.getTime() - RETRY_REFUSED_MS).toISOString(), Math.max(1, Math.min(200, Math.floor(limit)))) as Array<{ id: string; payload: string }>
+    ).all(force ? 1 : 0, new Date(now.getTime() - RETRY_REFUSED_MS).toISOString(), now.toISOString(), Math.max(1, Math.min(200, Math.floor(limit)))) as Array<{ id: string; payload: string }>
     return rows.map((r) => ({ id: r.id, record: JSON.parse(r.payload) as SaleRecord }))
   }
 
@@ -336,19 +358,48 @@ export class LocalDb {
 
   // Waiting records in the order they happened. Day openings can be asked for on their own:
   // they must reach the database before the sales that belong to them.
-  // Ordered like pendingSales: never-refused first, in the order they happened, then refused ones.
-  // A refund or log entry is never offered while the sale it belongs to is still waiting here, and a
-  // log entry about a refund waits for that refund: the database would only turn them down.
-  pendingOther(limit: number, onlyDayOpens = false, force = false, now = new Date()): PendingOther[] {
+  // Trading days (openings and closings) are sent strictly in the order they happened, one at a time:
+  // open day 1, close day 1, open day 2... The database allows a till one open day, so opening day 2
+  // before day 1 has closed there is refused, and a closing sent before its own opening changes nothing.
+  // So this is a queue: if the row at the front was refused in the last 5 minutes, everything behind it
+  // waits too (unless `force`).
+  pendingDays(force = false, now = new Date()): PendingOther[] {
+    const rows = this.db.prepare("select id, kind, payload, last_error, last_tried_at from outbox where synced_at is null and kind in ('day_open', 'day_close') order by seq limit 50")
+      .all() as Array<{ id: string; kind: PendingOther['kind']; payload: string; last_error: string | null; last_tried_at: string | null }>
+    const first = rows[0]
+    if (first && !force && first.last_error !== null && first.last_tried_at !== null) {
+      const tried = first.last_tried_at
+      const waitOver = tried <= new Date(now.getTime() - RETRY_REFUSED_MS).toISOString() || tried > now.toISOString()
+      if (!waitOver) return []
+    }
+    return rows.map((r) => ({ id: r.id, kind: r.kind, record: JSON.parse(r.payload) }) as PendingOther)
+  }
+
+  // What this till knows about one trading day, for putting the database right: is it one of ours, and
+  // if it is closed here, the closing to send.
+  dayForRepair(dayId: string): { known: boolean; close: DayCloseRow | null } {
+    const row = this.db.prepare('select payload from days where id = ?').get(String(dayId)) as { payload: string } | undefined
+    if (!row) return { known: false, close: null }
+    const day = JSON.parse(row.payload) as DayInfo
+    if (!day.closedAt) return { known: true, close: null }
+    return { known: true, close: { id: day.id, closed_at: day.closedAt, closed_by: day.closedBy, counted_cash: day.countedPence === null ? null : day.countedPence / 100, report: day.report! } }
+  }
+
+  // Refunds and log entries. Ordered like pendingSales: never-refused first, in the order they happened,
+  // then refused ones. A refund or log entry is never offered while the sale it belongs to is still
+  // waiting here, a log entry about a refund waits for that refund, and a refund waits for its trading
+  // day's opening: the database would only turn them down. `onlyDays` = the trading-day queue instead.
+  pendingOther(limit: number, onlyDays = false, force = false, now = new Date()): PendingOther[] {
+    if (onlyDays) return this.pendingDays(force, now)
     const rows = this.db.prepare(`
       select o.id, o.kind, o.payload from outbox o
-      where o.synced_at is null and o.kind ${onlyDayOpens ? '=' : '<>'} 'day_open'
-        and (o.last_error is null or ? = 1 or o.last_tried_at is null or o.last_tried_at <= ?)
+      where o.synced_at is null and o.kind not in ('day_open', 'day_close') and ${RETRY_RULE.replace(/last_/g, 'o.last_')}
         and not exists (select 1 from sales s where s.synced_at is null and s.id = case o.kind
           when 'refund' then json_extract(o.payload, '$.refund.sale_id') when 'audit' then json_extract(o.payload, '$.sale_id') end)
         and not (o.kind = 'audit' and exists (select 1 from outbox r where r.kind = 'refund' and r.synced_at is null and r.id = json_extract(o.payload, '$.refund_id')))
+        and not (o.kind = 'refund' and exists (select 1 from outbox d where d.id = 'open:' || o.day_id and d.synced_at is null))
       order by (o.last_error is not null), case when o.last_error is null then o.seq end, o.last_tried_at, o.seq limit ?`)
-      .all(force ? 1 : 0, new Date(now.getTime() - RETRY_REFUSED_MS).toISOString(), Math.max(1, Math.min(200, Math.floor(limit)))) as Array<{ id: string; kind: PendingOther['kind']; payload: string }>
+      .all(force ? 1 : 0, new Date(now.getTime() - RETRY_REFUSED_MS).toISOString(), now.toISOString(), Math.max(1, Math.min(200, Math.floor(limit)))) as Array<{ id: string; kind: PendingOther['kind']; payload: string }>
     return rows.map((r) => ({ id: r.id, kind: r.kind, record: JSON.parse(r.payload) }) as PendingOther)
   }
 
@@ -486,13 +537,27 @@ export class LocalDb {
   // the database refuses a receipt number it has seen. A gap in the numbers is harmless; a clash is not.
   afterRestore(): void {
     this.transaction(() => {
-      const rows = this.db.prepare("select key, value from meta where key like 'next_seq:%' or key like 'next_refund_seq:%' or key like 'next_z:%'").all() as Array<{ key: string; value: string }>
-      for (const row of rows) {
-        const jump = row.key.startsWith('next_seq:') ? 100_000 : row.key.startsWith('next_refund_seq:') ? 10_000 : 100
-        this.setMeta(row.key, String((Math.floor(Number(row.value) / jump) + 1) * jump + 1))
+      const binding = this.binding()
+      // All three number runs move, even one this file has never used (a backup made before the shop's
+      // first refund would otherwise start refund numbers again from 1).
+      const runs: Array<[string, number]> = binding ? [[`next_seq:${binding.tillId}`, 100_000], [`next_refund_seq:${binding.tillId}`, 10_000], [`next_z:${binding.tillId}`, 100]] : []
+      for (const [key, jump] of runs) {
+        const at = Number(this.getMeta(key) ?? '1')
+        // A whole jump further on, then up to the next round number: at least `jump` clear of the backup.
+        this.setMeta(key, String((Math.floor((at + jump) / jump) + 1) * jump + 1))
       }
+      // Things that belonged to the old PC or to that moment: parked sales may since have been finished,
+      // and the equipment on this PC has not been checked.
+      this.db.exec("delete from meta where key in ('parked', 'equipment_check')")
       this.setMeta('restored_at', new Date().toISOString())
     })
+  }
+
+  // Have SQLite read every page and say whether the file is whole. Throws if it is not.
+  check(): void {
+    const rows = this.db.prepare('pragma integrity_check').all() as Array<Record<string, string>>
+    const verdict = String(Object.values(rows[0] ?? {})[0] ?? '')
+    if (verdict !== 'ok') throw new Error('the file is damaged')
   }
 
   // What a backup file holds, for showing before it is restored.

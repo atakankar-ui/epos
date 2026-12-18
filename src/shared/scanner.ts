@@ -73,7 +73,9 @@ export function scanKey(state: ScanState, input: ScanKey, settings: ScannerSetti
   const before = flushed.scan
   state = flushed.state
   const gap = t - state.last
-  const sameBurst = state.chars.length > 0 && gap < (state.inFlight ? SCAN_IDLE_MS : SCAN_GAP_MS)
+  // The first keys must arrive at scanner speed. After three of them a short hiccup (a busy USB port)
+  // is forgiven, so one barcode is not split in two.
+  const sameBurst = state.chars.length > 0 && gap < (state.inFlight || state.chars.length >= 3 ? SCAN_IDLE_MS : SCAN_GAP_MS)
   const withBefore = (step: ScanStep): ScanStep => (before ? { ...step, before } : step)
 
   if (key === 'Enter' || key === 'Tab') {
