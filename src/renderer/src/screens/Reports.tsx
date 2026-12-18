@@ -1,5 +1,6 @@
 // Start of day (the float), and the X and Z reports.
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { createScanFilter, SCAN_IGNORED } from '../lib/scanFilter'
 import { formatPence, keyedPence } from '../../../shared/money'
 import { toText } from '../../../shared/escpos'
 import { buildReport, reportLines, type DayInfo, type Report } from '../../../shared/report'
@@ -8,15 +9,24 @@ import type { TillTools } from './Till'
 import type { UpdateState } from '../../../shared/updates'
 
 const KEYS = ['7', '8', '9', '4', '5', '6', '1', '2', '3', '0', '00', 'C']
+const BIG_FLOAT_PENCE = 100_000 // £1,000
 const clean = (err: unknown) => (err as Error).message.replace(/^Error invoking remote method '[^']+': Error: /, '')
 const date = (iso: string) => new Date(iso).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
-// A keypad for typing an amount of money in pence. Scans and stray keys go here, not to the basket.
+// A keypad for typing an amount of money in pence. Stray keys go here, not to the basket. A barcode scan
+// is not an amount: it is recognised by its speed and ignored, and its Enter starts nothing.
 function MoneyPad({ value, onChange, onEnter }: { value: string; onChange: (v: string) => void; onEnter: () => void }) {
+  const filter = useRef(createScanFilter())
+  const beforeBurst = useRef('')
+  const [note, setNote] = useState(false)
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       event.stopPropagation()
-      if (/^\d$/.test(event.key)) onChange((value + event.key).slice(0, 7))
+      const key = filter.current.feed(event)
+      if (key.kind === 'hold') { event.preventDefault(); if (key.confirmed) { onChange(beforeBurst.current); setNote(true) } return }
+      if (key.kind === 'scan') { event.preventDefault(); setNote(true); return }
+      if (key.begins) beforeBurst.current = value
+      if (/^\d$/.test(event.key)) { setNote(false); onChange((value + event.key).slice(0, 7)) }
       else if (event.key === 'Backspace') onChange(value.slice(0, -1))
       else if (event.key === 'Enter') { event.preventDefault(); onEnter() }
     }
@@ -26,8 +36,9 @@ function MoneyPad({ value, onChange, onEnter }: { value: string; onChange: (v: s
   return (
     <>
       <div className="entry" data-testid="money">{formatPence(keyedPence(value) ?? 0)}</div>
+      {note && <p className="error" role="status" data-testid="scan-ignored">{SCAN_IGNORED}</p>}
       <div className="keys">
-        {KEYS.map((key) => <button key={key} className={key === 'C' ? 'key clear' : 'key'} onClick={() => onChange(key === 'C' ? '' : (value + key).slice(0, 7))}>{key}</button>)}
+        {KEYS.map((key) => <button key={key} className={key === 'C' ? 'key clear' : 'key'} onClick={() => { setNote(false); onChange(key === 'C' ? '' : (value + key).slice(0, 7)) }}>{key}</button>)}
       </div>
     </>
   )
@@ -42,11 +53,15 @@ export function StartDay({ tools, onStarted, onReports, update, equipmentChecked
   const [typed, setTyped] = useState('')
   const [error, setError] = useState<string | null>(null)
 
+  // A float this large is far more likely a slip than the truth: ask once more before opening the day.
+  const [sure, setSure] = useState<number | null>(null)
   const start = useCallback(async () => {
+    const float = keyedPence(typed) ?? 0
+    if (float > BIG_FLOAT_PENCE && sure !== float) { setSure(float); return setError(`${formatPence(float)} is a very large float. If that really is what is in the drawer, press Start the day again. If not, press C and type it again.`) }
     try {
       onStarted(await window.till.local.openDay({ id: crypto.randomUUID(), openedBy: tools.staffId, floatPence: keyedPence(typed) ?? 0, at: new Date().toISOString() }))
     } catch (err) { setError(clean(err)) }
-  }, [onStarted, tools.staffId, typed])
+  }, [onStarted, sure, tools.staffId, typed])
 
   return (
     <main className="centre">

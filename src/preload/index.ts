@@ -95,7 +95,7 @@ const updates: UpdatesApi = {
 }
 
 const till = {
-  appInfo: (): Promise<{ version: string; platform: string }> => ipcRenderer.invoke('app:info'),
+  appInfo: (): Promise<{ version: string; platform: string; startProblem: string | null }> => ipcRenderer.invoke('app:info'),
   local,
   hardware,
   display,

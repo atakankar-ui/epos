@@ -249,16 +249,21 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
   // always. A fast burst is a scan wherever the focus is, the search box included: its characters are
   // taken back out of the keypad and the search box, Tab does not move the focus, and the item goes in
   // the basket.
+  // What the key handler needs, always the newest: the handler itself is set up once, so that a re-render
+  // in the middle of a scan (the keypad being cleared, say) can never cancel the timer that finishes a scan
+  // from a scanner that sends no Enter.
+  const live = useRef({ elsewhere: false, enter, press, scanned })
+  live.current = { elsewhere: !!(paying || blocked || menu || discounting || showParked || unknown || adding || fixing || packing || ageAsk), enter, press, scanned }
   useEffect(() => {
-    const elsewhere = () => !!(paying || blocked || menu || discounting || showParked || unknown || adding || fixing || packing || ageAsk)
     const takeBack = () => { setEntry(beforeBurst.current.entry); setQuery(beforeBurst.current.query) }
     const stopTimer = () => { if (scanTimer.current) { clearTimeout(scanTimer.current); scanTimer.current = null } }
     function onKey(event: KeyboardEvent) {
-      if (elsewhere()) { scanState.current = idleScan; stopTimer(); return } // another page has the keyboard; a scan must not add items now
+      if (live.current.elsewhere) { scanState.current = idleScan; stopTimer(); return } // another page has the keyboard; a scan must not add items now
       if (event.ctrlKey || event.altKey || event.metaKey) return
-      const step = scanKey(scanState.current, { key: event.key, t: event.timeStamp }, scanner)
+      // A key held down repeats faster than a person types, but it is not a scanner.
+      const step = event.repeat ? { state: idleScan, action: 'pass' as const, before: undefined, begins: false, confirmed: false, scan: undefined } : scanKey(scanState.current, { key: event.key, t: event.timeStamp }, scanner)
       scanState.current = step.state
-      if (step.before) scanned(step.before)
+      if (step.before) live.current.scanned(step.before)
       if (step.action === 'hold') {
         event.preventDefault()
         if (step.confirmed) takeBack()
@@ -268,27 +273,27 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
           scanTimer.current = null
           const done = flushScan(scanState.current, performance.now(), scanner)
           scanState.current = done.state
-          if (done.scan && !elsewhere()) scanned(done.scan)
+          if (done.scan && !live.current.elsewhere) live.current.scanned(done.scan)
         }, SCAN_IDLE_MS + 20)
         return
       }
       if (step.action === 'scan') {
         event.preventDefault() // the Enter or Tab that ended it does nothing else
         stopTimer()
-        scanned(step.scan!)
+        live.current.scanned(step.scan!)
         return
       }
       if (step.begins) beforeBurst.current = { entry: entryRef.current, query: queryRef.current }
       const target = event.target as HTMLElement | null
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return // typing in the search box
-      if (/^\d$/.test(event.key)) press(event.key)
-      else if (event.key === 'Enter') { event.preventDefault(); enter() }
+      if (/^\d$/.test(event.key)) live.current.press(event.key)
+      else if (event.key === 'Enter') { event.preventDefault(); live.current.enter() }
       else if (event.key === 'Backspace') setEntry((current) => current.slice(0, -1))
-      else if (event.key === 'Escape') press('C')
+      else if (event.key === 'Escape') live.current.press('C')
     }
     window.addEventListener('keydown', onKey)
     return () => { window.removeEventListener('keydown', onKey); stopTimer() }
-  }, [adding, ageAsk, blocked, discounting, enter, fixing, menu, packing, paying, press, scanned, scanner, showParked, unknown])
+  }, [scanner])
 
   // Auto-lock when nothing has happened for a while. Never with items in the basket, while taking payment
   // or with any other page open: only an idle, empty selling screen locks.
@@ -311,12 +316,24 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
     listRef.current?.querySelector('.line.selected')?.scrollIntoView({ block: 'nearest' })
   }, [selectedId, basket])
 
-  function changeQty(qty: number) {
+  async function changeQty(qty: number) {
     if (!selected) return say('error', 'Tap a line in the basket first.')
     if (!Number.isInteger(qty) || qty < 1 || qty > MAX_QTY) {
       return say('error', `Quantity must be between 1 and ${MAX_QTY}.`)
     }
-    const lineId = selected.id
+    const line = selected
+    const lineId = line.id
+    // A manager who allowed a lower price or a discount allowed it for the quantity on the line then.
+    // Selling more at that price is a new decision: it needs a manager again, and its own log entry.
+    const reduced = line.originalUnitPence !== undefined && line.originalUnitPence > line.unitPence
+    if (qty > line.qty && (reduced || line.discount)) {
+      const answer = await tools.ask({ title: `Sell ${qty} x ${line.name} at the reduced price (was ${line.qty})?`, manager: true, reasons: [] })
+      if (!answer) return
+      if (!(await logged({
+        action: reduced ? 'price_override' : 'discount', reason: 'Quantity raised on a reduced line', approvedBy: answer.approvedBy, amountPence: reduced ? line.unitPence : null,
+        details: { name: line.name, quantity_from: line.qty, quantity_to: qty, product_id: line.productId, ...(reduced ? { from: line.originalUnitPence! / 100, to: line.unitPence / 100 } : { discount: line.discount }) },
+      }))) return
+    }
     setSale((current) => ({ ...current, basket: setQty(current.basket, lineId, qty) }))
     setEntry('')
     setMessage(null)
@@ -324,7 +341,7 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
 
   function qtyFromEntry() {
     if (!entry) return say('error', 'Type the quantity on the keypad, then press Qty.')
-    changeQty(Number(entry))
+    void changeQty(Number(entry))
   }
 
   // The log entry is written first. If it cannot be written, the action does not happen.
@@ -521,7 +538,16 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
     say('info', 'Sale voided. Ready for the next customer.')
   }
 
-  function saleFinished(done: { receiptNo: string; method: 'cash' | 'card'; changePence: number; summary: string }) {
+  // A barcode scanned while the change page was still up is the next customer's first item. It waits here
+  // until the basket is empty and the age check has been reset, then goes through the normal look-up.
+  const [nextScan, setNextScan] = useState<string | null>(null)
+  useEffect(() => {
+    if (!nextScan || paying || sale.basket.lines.length > 0 || ageOk) return
+    setNextScan(null)
+    lookup(nextScan)
+  }, [ageOk, lookup, nextScan, paying, sale.basket.lines.length])
+
+  function saleFinished(done: { receiptNo: string; method: 'cash' | 'card'; changePence: number; summary: string }, scanned?: string) {
     const how = done.summary.includes('+') ? `(${done.summary})${done.changePence > 0 ? `, ${formatPence(done.changePence)} change` : ''}`
       : done.method === 'card' ? 'card' : done.changePence > 0 ? `cash, ${formatPence(done.changePence)} change` : 'cash'
     say('info', `Sale saved: ${formatPence(sums.totalPence)} ${how}${cashback > 0 ? `, plus ${formatPence(cashback)} cashback` : ''}. Receipt ${done.receiptNo}.`)
@@ -531,6 +557,8 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
     setPaying(null)
     setProgress(null)
     setThanks(true)
+    scanState.current = idleScan // nothing half-scanned is carried into the next customer's sale
+    if (scanned) setNextScan(scanned)
     void window.till.local.topProductIds(24).then(setTopIds)
     if (autoLock === 'after_sale') onLock?.() // back to "Who is using the till?" for the next customer
   }
@@ -649,8 +677,8 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
         </div>
 
         <div className="actions">
-          <button onClick={() => selected && changeQty(selected.qty - 1)} disabled={!selected || selected.qty <= 1}>− 1</button>
-          <button onClick={() => selected && changeQty(selected.qty + 1)} disabled={!selected || selected.qty >= MAX_QTY}>+ 1</button>
+          <button onClick={() => selected && void changeQty(selected.qty - 1)} disabled={!selected || selected.qty <= 1}>− 1</button>
+          <button onClick={() => selected && void changeQty(selected.qty + 1)} disabled={!selected || selected.qty >= MAX_QTY}>+ 1</button>
           <button onClick={qtyFromEntry} disabled={!selected}>Qty</button>
           <button onClick={() => void changePrice()} disabled={!selected}>Price</button>
           <button onClick={() => setDiscounting(selected ? 'line' : 'sale')} disabled={!hasLiveLines(basket)}>Discount</button>

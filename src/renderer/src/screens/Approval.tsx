@@ -1,17 +1,18 @@
 // PIN entry, the "who is using the till?" lock page, and the box that asks for a reason
 // (and, for manager-only actions, a manager's PIN).
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { createScanFilter } from '../lib/scanFilter'
+import { lockWait, noteWrongPin, clearPinTries, readPinTries } from '../lib/pinTries'
 import { activeStaff, checkPin, managers, type Staff } from '../../../shared/staff'
 
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', 'OK']
-const MAX_WRONG = 5
-const LOCK_SECONDS = 30
 
 export function PinPad({ who, onOk, onBack }: { who: Staff; onOk: () => void; onBack?: () => void }) {
   const [pin, setPin] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const [wrong, setWrong] = useState(0)
-  const [lockedUntil, setLockedUntil] = useState(0)
+  // Wrong tries are remembered per person on this PC, not per visit to this pad: closing the pad and
+  // opening it again does not give a fresh set of guesses, and nor does restarting the till.
+  const [lockedUntil, setLockedUntil] = useState(() => readPinTries(who.id).lockedUntil)
   const [checking, setChecking] = useState(false)
   const [, tick] = useState(0)
 
@@ -23,20 +24,16 @@ export function PinPad({ who, onOk, onBack }: { who: Staff; onOk: () => void; on
   }, [locked])
 
   const submit = useCallback(async (value: string) => {
-    if (checking || Date.now() < lockedUntil || value.length < 4) return
+    if (checking || Date.now() < readPinTries(who.id).lockedUntil || value.length < 4) return
     setChecking(true)
     const ok = await checkPin(who, value)
     setChecking(false)
-    if (ok) return onOk()
+    if (ok) { clearPinTries(who.id); return onOk() }
     setPin('')
-    const count = wrong + 1
-    setWrong(count)
-    if (count >= MAX_WRONG) {
-      setWrong(0)
-      setLockedUntil(Date.now() + LOCK_SECONDS * 1000)
-      setError(`Too many wrong tries. Wait ${LOCK_SECONDS} seconds.`)
-    } else setError('Wrong PIN.')
-  }, [checking, lockedUntil, onOk, who, wrong])
+    const after = noteWrongPin(who.id)
+    setLockedUntil(after.lockedUntil)
+    setError('Wrong PIN.')
+  }, [checking, onOk, who])
 
   const press = useCallback((key: string) => {
     if (key === 'C') { setPin(''); setError(null) }
@@ -44,9 +41,18 @@ export function PinPad({ who, onOk, onBack }: { who: Staff; onOk: () => void; on
     else setPin((p) => (p + key).slice(0, 6))
   }, [pin, submit])
 
+  // A barcode is not a PIN: a scan here is ignored, and does not count as a wrong try.
+  const filter = useRef(createScanFilter())
+  const beforeBurst = useRef('')
+  const pinRef = useRef('')
+  pinRef.current = pin
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       event.stopPropagation()
+      const key = filter.current.feed(event)
+      if (key.kind === 'hold') { event.preventDefault(); if (key.confirmed) setPin(beforeBurst.current); return }
+      if (key.kind === 'scan') { event.preventDefault(); return }
+      if (key.begins) beforeBurst.current = pinRef.current
       if (/^\d$/.test(event.key)) press(event.key)
       else if (event.key === 'Enter') { event.preventDefault(); press('OK') }
       else if (event.key === 'Backspace') setPin((p) => p.slice(0, -1))
@@ -60,7 +66,7 @@ export function PinPad({ who, onOk, onBack }: { who: Staff; onOk: () => void; on
     <div className="pinpad">
       <p className="big">{who.name}</p>
       <div className="pin" data-testid="pin" aria-label="PIN">{pin ? '●'.repeat(pin.length) : 'PIN'}</div>
-      <p className={`message ${error ? 'error' : ''}`} role="status">{locked ? `Too many wrong tries. Wait ${Math.ceil((lockedUntil - Date.now()) / 1000)} seconds.` : error ?? ' '}</p>
+      <p className={`message ${error ? 'error' : ''}`} role="status">{locked ? `Too many wrong tries. Wait ${lockWait(lockedUntil - Date.now())}.` : error ?? ' '}</p>
       <div className="keys">
         {KEYS.map((key) => (
           <button key={key} className={key === 'C' ? 'key clear' : key === 'OK' ? 'key enter' : 'key'} onClick={() => press(key)} disabled={locked || checking}>{key}</button>

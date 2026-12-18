@@ -105,9 +105,13 @@ export class LocalDb {
           const rows = page.all(after) as Array<{ n: number; payload: string }>
           if (rows.length === 0) break
           for (const row of rows) {
-            const record = JSON.parse(row.payload) as SaleRecord
-            index.run(record.sale.id, record.sale.receipt_no, record.sale.day_session_id, record.sale.receipt_seq)
-            for (const item of record.items) if (item.product_id && !item.voided) tally.set(item.product_id, (tally.get(item.product_id) ?? 0) + item.quantity)
+            // One unreadable sale must not stop the till from starting: it is left out of the index
+            // (it stays in the file, and is still sent).
+            try {
+              const record = JSON.parse(row.payload) as SaleRecord
+              index.run(record.sale.id, record.sale.receipt_no, record.sale.day_session_id, record.sale.receipt_seq)
+              for (const item of record.items) if (item.product_id && !item.voided) tally.set(item.product_id, (tally.get(item.product_id) ?? 0) + item.quantity)
+            } catch { /* skipped */ }
           }
           after = rows[rows.length - 1].n
         }
@@ -522,13 +526,27 @@ export class LocalDb {
   // the database refuses a receipt number it has seen. A gap in the numbers is harmless; a clash is not.
   afterRestore(): void {
     this.transaction(() => {
-      const rows = this.db.prepare("select key, value from meta where key like 'next_seq:%' or key like 'next_refund_seq:%' or key like 'next_z:%'").all() as Array<{ key: string; value: string }>
-      for (const row of rows) {
-        const jump = row.key.startsWith('next_seq:') ? 100_000 : row.key.startsWith('next_refund_seq:') ? 10_000 : 100
-        this.setMeta(row.key, String((Math.floor(Number(row.value) / jump) + 1) * jump + 1))
+      const binding = this.binding()
+      // All three number runs move, even one this file has never used (a backup made before the shop's
+      // first refund would otherwise start refund numbers again from 1).
+      const runs: Array<[string, number]> = binding ? [[`next_seq:${binding.tillId}`, 100_000], [`next_refund_seq:${binding.tillId}`, 10_000], [`next_z:${binding.tillId}`, 100]] : []
+      for (const [key, jump] of runs) {
+        const at = Number(this.getMeta(key) ?? '1')
+        // A whole jump further on, then up to the next round number: at least `jump` clear of the backup.
+        this.setMeta(key, String((Math.floor((at + jump) / jump) + 1) * jump + 1))
       }
+      // Things that belonged to the old PC or to that moment: parked sales may since have been finished,
+      // and the equipment on this PC has not been checked.
+      this.db.exec("delete from meta where key in ('parked', 'equipment_check')")
       this.setMeta('restored_at', new Date().toISOString())
     })
+  }
+
+  // Have SQLite read every page and say whether the file is whole. Throws if it is not.
+  check(): void {
+    const rows = this.db.prepare('pragma integrity_check').all() as Array<Record<string, string>>
+    const verdict = String(Object.values(rows[0] ?? {})[0] ?? '')
+    if (verdict !== 'ok') throw new Error('the file is damaged')
   }
 
   // What a backup file holds, for showing before it is restored.

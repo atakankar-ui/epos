@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
 import { RestoreBox } from './BackupCard'
 
@@ -47,9 +47,12 @@ export function SignInForm({ onSignedIn, fixedEmail }: { onSignedIn?: () => void
 // The till PC is signed in to its shop once, with a Retail Aid login.
 // Day to day, staff will use their PIN instead (Phase 6).
 export function SignIn() {
+  const [problem, setProblem] = useState<string | null>(null)
+  useEffect(() => { void window.till.appInfo().then((info) => setProblem(info.startProblem), () => undefined) }, [])
   return (
     <main className="centre">
       <div className="card">
+        {problem && <p className="error" role="alert" data-testid="start-problem">{problem}</p>}
         <h1>Connect this till to a shop</h1>
         <p className="muted">Sign in with the shop's Retail Aid email and password. You only do this once per till, and it needs internet.</p>
         <SignInForm />

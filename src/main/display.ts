@@ -48,7 +48,7 @@ export function registerDisplay(getDb: () => LocalDb, getMainWindow: () => Brows
     const w = new BrowserWindow({
       ...bounds, frame: false, show: false, focusable: false, skipTaskbar: true, resizable: false, movable: false, minimizable: false,
       fullscreen: !fake, backgroundColor: '#2563eb', title: 'Customer display',
-      webPreferences: { preload: join(__dirname, '../preload/customer.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+      webPreferences: { preload: join(__dirname, '../preload/customer.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, devTools: false },
     })
     w.setMenuBarVisibility(false)
     w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
