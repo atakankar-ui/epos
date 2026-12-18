@@ -19,6 +19,10 @@ import { withReceipt, type SaleDraft, type SaleRecord } from '../shared/sale'
 // A record the database refused is tried again at most this often (it used to be every 15 seconds).
 export const RETRY_REFUSED_MS = 5 * 60_000
 
+// A refused record is due again when it was never tried, 5 minutes have passed, someone forced it, or its
+// "last tried" time is in the future (the PC clock was wrong and has been put back).
+const RETRY_RULE = '(last_error is null or ? = 1 or last_tried_at is null or last_tried_at <= ? or last_tried_at > ?)'
+
 export const BACKUP_NAME = /^till-\d{4}-\d{2}-\d{2}\.sqlite$/
 
 export class LocalDb {
@@ -240,12 +244,15 @@ export class LocalDb {
   // Waiting sales: the ones never refused first, oldest first, then refused ones, least recently tried
   // first. So a pile of refused sales can never stand in front of good ones. A refused sale is offered
   // again at most every 5 minutes, unless `force` (someone pressed "Send and update now").
+  // A sale is held back while its own trading day's opening has not reached the database: the database
+  // would only refuse it.
   pendingSales(limit: number, force = false, now = new Date()): PendingSale[] {
     const rows = this.db.prepare(`
       select id, payload from sales
-      where synced_at is null and (last_error is null or ? = 1 or last_tried_at is null or last_tried_at <= ?)
+      where synced_at is null and ${RETRY_RULE}
+        and not exists (select 1 from sale_index i join outbox d on d.id = 'open:' || i.day_id where i.sale_id = sales.id and d.synced_at is null)
       order by (last_error is not null), case when last_error is null then receipt_seq end, last_tried_at, receipt_seq limit ?`,
-    ).all(force ? 1 : 0, new Date(now.getTime() - RETRY_REFUSED_MS).toISOString(), Math.max(1, Math.min(200, Math.floor(limit)))) as Array<{ id: string; payload: string }>
+    ).all(force ? 1 : 0, new Date(now.getTime() - RETRY_REFUSED_MS).toISOString(), now.toISOString(), Math.max(1, Math.min(200, Math.floor(limit)))) as Array<{ id: string; payload: string }>
     return rows.map((r) => ({ id: r.id, record: JSON.parse(r.payload) as SaleRecord }))
   }
 
@@ -336,19 +343,48 @@ export class LocalDb {
 
   // Waiting records in the order they happened. Day openings can be asked for on their own:
   // they must reach the database before the sales that belong to them.
-  // Ordered like pendingSales: never-refused first, in the order they happened, then refused ones.
-  // A refund or log entry is never offered while the sale it belongs to is still waiting here, and a
-  // log entry about a refund waits for that refund: the database would only turn them down.
-  pendingOther(limit: number, onlyDayOpens = false, force = false, now = new Date()): PendingOther[] {
+  // Trading days (openings and closings) are sent strictly in the order they happened, one at a time:
+  // open day 1, close day 1, open day 2... The database allows a till one open day, so opening day 2
+  // before day 1 has closed there is refused, and a closing sent before its own opening changes nothing.
+  // So this is a queue: if the row at the front was refused in the last 5 minutes, everything behind it
+  // waits too (unless `force`).
+  pendingDays(force = false, now = new Date()): PendingOther[] {
+    const rows = this.db.prepare("select id, kind, payload, last_error, last_tried_at from outbox where synced_at is null and kind in ('day_open', 'day_close') order by seq limit 50")
+      .all() as Array<{ id: string; kind: PendingOther['kind']; payload: string; last_error: string | null; last_tried_at: string | null }>
+    const first = rows[0]
+    if (first && !force && first.last_error !== null && first.last_tried_at !== null) {
+      const tried = first.last_tried_at
+      const waitOver = tried <= new Date(now.getTime() - RETRY_REFUSED_MS).toISOString() || tried > now.toISOString()
+      if (!waitOver) return []
+    }
+    return rows.map((r) => ({ id: r.id, kind: r.kind, record: JSON.parse(r.payload) }) as PendingOther)
+  }
+
+  // What this till knows about one trading day, for putting the database right: is it one of ours, and
+  // if it is closed here, the closing to send.
+  dayForRepair(dayId: string): { known: boolean; close: DayCloseRow | null } {
+    const row = this.db.prepare('select payload from days where id = ?').get(String(dayId)) as { payload: string } | undefined
+    if (!row) return { known: false, close: null }
+    const day = JSON.parse(row.payload) as DayInfo
+    if (!day.closedAt) return { known: true, close: null }
+    return { known: true, close: { id: day.id, closed_at: day.closedAt, closed_by: day.closedBy, counted_cash: day.countedPence === null ? null : day.countedPence / 100, report: day.report! } }
+  }
+
+  // Refunds and log entries. Ordered like pendingSales: never-refused first, in the order they happened,
+  // then refused ones. A refund or log entry is never offered while the sale it belongs to is still
+  // waiting here, a log entry about a refund waits for that refund, and a refund waits for its trading
+  // day's opening: the database would only turn them down. `onlyDays` = the trading-day queue instead.
+  pendingOther(limit: number, onlyDays = false, force = false, now = new Date()): PendingOther[] {
+    if (onlyDays) return this.pendingDays(force, now)
     const rows = this.db.prepare(`
       select o.id, o.kind, o.payload from outbox o
-      where o.synced_at is null and o.kind ${onlyDayOpens ? '=' : '<>'} 'day_open'
-        and (o.last_error is null or ? = 1 or o.last_tried_at is null or o.last_tried_at <= ?)
+      where o.synced_at is null and o.kind not in ('day_open', 'day_close') and ${RETRY_RULE.replace(/last_/g, 'o.last_')}
         and not exists (select 1 from sales s where s.synced_at is null and s.id = case o.kind
           when 'refund' then json_extract(o.payload, '$.refund.sale_id') when 'audit' then json_extract(o.payload, '$.sale_id') end)
         and not (o.kind = 'audit' and exists (select 1 from outbox r where r.kind = 'refund' and r.synced_at is null and r.id = json_extract(o.payload, '$.refund_id')))
+        and not (o.kind = 'refund' and exists (select 1 from outbox d where d.id = 'open:' || o.day_id and d.synced_at is null))
       order by (o.last_error is not null), case when o.last_error is null then o.seq end, o.last_tried_at, o.seq limit ?`)
-      .all(force ? 1 : 0, new Date(now.getTime() - RETRY_REFUSED_MS).toISOString(), Math.max(1, Math.min(200, Math.floor(limit)))) as Array<{ id: string; kind: PendingOther['kind']; payload: string }>
+      .all(force ? 1 : 0, new Date(now.getTime() - RETRY_REFUSED_MS).toISOString(), now.toISOString(), Math.max(1, Math.min(200, Math.floor(limit)))) as Array<{ id: string; kind: PendingOther['kind']; payload: string }>
     return rows.map((r) => ({ id: r.id, kind: r.kind, record: JSON.parse(r.payload) }) as PendingOther)
   }
 

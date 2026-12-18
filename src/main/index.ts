@@ -106,6 +106,7 @@ function registerLocalStorage(): void {
   ipcMain.handle('local:recentSales', (_e, limit: number) => db.recentSales(limit))
   ipcMain.handle('local:refundedHere', (_e, saleId: string, onlyUnsent: boolean) => db.refundedHere(saleId, !!onlyUnsent))
   ipcMain.handle('local:pendingOther', (_e, limit: number, onlyDayOpens?: boolean, force?: boolean) => db.pendingOther(limit, !!onlyDayOpens, !!force))
+  ipcMain.handle('local:dayForRepair', (_e, dayId: string) => db.dayForRepair(dayId))
   ipcMain.handle('local:currentDay', () => db.currentDay())
   ipcMain.handle('local:openDay', (_e, input: Parameters<LocalDb['openDay']>[0]) => db.openDay(input))
   ipcMain.handle('local:closeDay', (_e, input: Parameters<LocalDb['closeDay']>[0]) => {

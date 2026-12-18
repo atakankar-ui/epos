@@ -164,14 +164,19 @@ describe('trading days in the till\'s own storage', () => {
     expect(db.listDays(10).map((d) => [d.zNumber, d.closedAt !== null, d.report?.sales.totalPence ?? null])).toEqual([[2, false, null], [1, true, 2917]])
   })
 
-  it('queues the day opening ahead of everything else, and the closing after', () => {
+  it('queues the trading day on its own, opening then closing, apart from refunds and log entries', () => {
     const day = tradeADay()
     const data = db.dayData(day.id)
     db.closeDay({ id: day.id, closedBy: null, countedPence: null, at: at('18:00').toISOString(), report: buildReport({ kind: 'Z', tillName: 'Till 1', ...data, at: at('18:00') }) })
-    expect(db.pendingOther(50, true).map((x) => [x.kind, x.record])).toEqual([['day_open', { id: 'day-1', org_id: 'org', till_id: 'till', z_number: 1, opened_at: '2026-11-24T08:00:00.000Z', opened_by: null, opening_float: 50 }]])
-    const rest = db.pendingOther(50)
-    expect(rest.some((x) => x.kind === 'day_open')).toBe(false)
-    expect(rest[rest.length - 1]).toMatchObject({ kind: 'day_close', record: { id: 'day-1', closed_at: '2026-11-24T18:00:00.000Z', counted_cash: null } })
+    const days = db.pendingOther(50, true)
+    expect(days.map((x) => x.kind)).toEqual(['day_open', 'day_close'])
+    expect(days[0].record).toEqual({ id: 'day-1', org_id: 'org', till_id: 'till', z_number: 1, opened_at: '2026-11-24T08:00:00.000Z', opened_by: null, opening_float: 50 })
+    expect(days[1]).toMatchObject({ kind: 'day_close', record: { id: 'day-1', closed_at: '2026-11-24T18:00:00.000Z', counted_cash: null } })
+    expect(db.pendingOther(50).some((x) => x.kind === 'day_open' || x.kind === 'day_close')).toBe(false)
+    // Sales wait for their day's opening to go, then are offered.
+    expect(db.pendingSales(10)).toHaveLength(0)
+    db.markOtherSynced('open:day-1')
+    expect(db.pendingSales(10)).toHaveLength(3)
     expect(db.pendingSales(10).every((s) => s.record.sale.day_session_id === 'day-1')).toBe(true)
   })
 })

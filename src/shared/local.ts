@@ -71,7 +71,9 @@ export type LocalApi = {
   findSale(receiptNo: string): Promise<SaleRecord | null>
   recentSales(limit: number): Promise<SaleRecord[]>
   refundedHere(saleId: string, onlyUnsent: boolean): Promise<Refunded>
-  pendingOther(limit: number, onlyDayOpens?: boolean, force?: boolean): Promise<PendingOther[]>
+  // onlyDays = the trading-day queue (openings and closings, strictly in order) instead of refunds and log entries
+  pendingOther(limit: number, onlyDays?: boolean, force?: boolean): Promise<PendingOther[]>
+  dayForRepair(dayId: string): Promise<{ known: boolean; close: DayCloseRow | null }>
   markOtherSynced(id: string): Promise<void>
   markOtherRefused(id: string, reason: string): Promise<void>
   // trading days and reports
