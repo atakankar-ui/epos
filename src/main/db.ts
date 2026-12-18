@@ -31,6 +31,17 @@ export class LocalDb {
   constructor(file: string, options: { readOnly?: boolean } = {}) {
     this.db = new DatabaseSync(file, options.readOnly ? { readOnly: true } : {})
     if (options.readOnly) return // looking inside a backup: change nothing
+    // If the file turns out to be damaged, let go of it before saying so. On Windows an open file is
+    // locked: a damaged file still held here could not be moved aside or replaced by a backup.
+    try {
+      this.setUp()
+    } catch (err) {
+      try { this.db.close() } catch { /* already closed */ }
+      throw err
+    }
+  }
+
+  private setUp(): void {
     // WAL + FULL: once a save returns, it is on the disk.
     this.db.exec(`
       pragma journal_mode = wal;

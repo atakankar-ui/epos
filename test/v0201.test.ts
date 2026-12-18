@@ -63,6 +63,13 @@ describe('a damaged file, and putting a backup back', () => {
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
   const sale = (db: LocalDb) => db.saveSale(buildSale({ basket: addProduct(emptyBasket, { id: 'p1', name: 'Cola', barcode: '111', pricePence: 149, vatRate: 0.2 }, 'l').basket, orgId: 'org', tillId: 'till', soldAt: new Date(), tender: { method: 'cash', tenderedPence: 149 }, newId: () => `id-${++n}` }))
 
+  it('a file that is not a database at all is refused, and is not left locked', () => {
+    const junk = join(dir, 'junk.sqlite')
+    writeFileSync(junk, 'this is not a database, as after a bad disk or a power cut')
+    expect(() => new LocalDb(junk)).toThrow()
+    rmSync(junk) // throws on Windows if the file were still held open
+  })
+
   it('one unreadable sale does not stop the till from starting', () => {
     const file = join(dir, 'till.sqlite')
     let db = new LocalDb(file); db.bind(binding)
@@ -92,6 +99,7 @@ describe('a damaged file, and putting a backup back', () => {
     const bytes = require('node:fs').readFileSync(cut) as Buffer
     writeFileSync(cut, bytes.subarray(0, Math.floor(bytes.length * 0.6)))
     expect(() => { const d = new LocalDb(cut); try { d.check() } finally { d.close() } }).toThrow()
+    rmSync(cut) // and the till has let go of the damaged file: on Windows a file still held open cannot be moved aside
   })
 
   it('after a restore every number run is well clear, even one never used, and stale things are cleared', () => {
