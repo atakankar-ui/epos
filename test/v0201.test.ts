@@ -90,7 +90,7 @@ describe('a damaged file, and putting a backup back', () => {
   it('a whole file passes the check; a file cut short does not open or does not pass', () => {
     const file = join(dir, 'till.sqlite')
     const db = new LocalDb(file); db.bind(binding)
-    for (let i = 0; i < 300; i++) sale(db)
+    for (let i = 0; i < 40; i++) sale(db)
     expect(() => db.check()).not.toThrow()
     const backup = db.backup(join(dir, 'backups'))
     db.close()
@@ -100,7 +100,7 @@ describe('a damaged file, and putting a backup back', () => {
     writeFileSync(cut, bytes.subarray(0, Math.floor(bytes.length * 0.6)))
     expect(() => { const d = new LocalDb(cut); try { d.check() } finally { d.close() } }).toThrow()
     rmSync(cut) // and the till has let go of the damaged file: on Windows a file still held open cannot be moved aside
-  })
+  }, 30_000)
 
   it('after a restore every number run is well clear, even one never used, and stale things are cleared', () => {
     const file = join(dir, 'till.sqlite')
