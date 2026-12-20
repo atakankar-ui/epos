@@ -12,6 +12,7 @@ import type { Staff } from './staff'
 import type { DayInfo, Report } from './report'
 
 // A sale put to one side while the next customer is served. Kept on the PC, so it survives a restart.
+export const MAX_PARKED = 20
 export type ParkedSale = { id: string; basket: Basket; parkedAt: string; staffId: string | null }
 
 // Everything that happened in one trading day on this till.
@@ -58,7 +59,8 @@ export type LocalApi = {
   getProducts(): Promise<Product[]>
   replaceProducts(products: Product[]): Promise<void>
   upsertProduct(product: Product): Promise<void> // one product added or changed at the till
-  saveSale(draft: SaleDraft): Promise<{ receiptNo: string; saleId: string }>
+  // logs = log entries written in the same step as the sale (cashback)
+  saveSale(draft: SaleDraft, logs?: AuditRow[]): Promise<{ receiptNo: string; saleId: string }>
   // force = also offer records refused in the last 5 minutes ("Send and update now")
   pendingSales(limit: number, force?: boolean): Promise<PendingSale[]>
   markSynced(id: string): Promise<void>
@@ -67,7 +69,9 @@ export type LocalApi = {
   getStaff(): Promise<Staff[]>
   setStaff(staff: Staff[]): Promise<void>
   logAudit(row: AuditRow): Promise<void>
-  saveRefund(draft: RefundDraft): Promise<{ receiptNo: string; refundId: string }>
+  // log = the refund's log entry, written in the same step: both are saved or neither is
+  saveRefund(draft: RefundDraft, log?: AuditRow): Promise<{ receiptNo: string; refundId: string }>
+  cardRefundedHere(saleId: string, onlyUnsent: boolean): Promise<number> // pence already refunded to a card for this sale, on this till
   findSale(receiptNo: string): Promise<SaleRecord | null>
   recentSales(limit: number): Promise<SaleRecord[]>
   refundedHere(saleId: string, onlyUnsent: boolean): Promise<Refunded>
@@ -79,7 +83,7 @@ export type LocalApi = {
   // trading days and reports
   currentDay(): Promise<DayInfo | null>
   openDay(input: { id: string; openedBy: string | null; floatPence: number; at: string }): Promise<DayInfo>
-  closeDay(input: { id: string; closedBy: string | null; countedPence: number | null; at: string; report: Report }): Promise<DayInfo>
+  closeDay(input: { id: string; closedBy: string | null; countedPence: number | null; at: string; report: Report }, log?: AuditRow): Promise<DayInfo>
   dayData(dayId: string): Promise<DayData>
   listDays(limit: number): Promise<DayInfo[]>
   topProductIds(limit: number): Promise<string[]> // most sold on this till, best first

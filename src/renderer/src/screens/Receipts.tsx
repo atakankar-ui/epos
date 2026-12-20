@@ -7,7 +7,8 @@ import type { Binding } from '../../../shared/local'
 
 const time = (iso: string) => new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
-export function Receipts({ binding, onClose }: { binding: Binding; onClose: () => void }) {
+// seeFigures is false for a cashier: the list then shows receipt numbers and times, not every sale's amount.
+export function Receipts({ binding, seeFigures, onClose }: { binding: Binding; seeFigures: boolean; onClose: () => void }) {
   const [recent, setRecent] = useState<SaleRecord[]>([])
   const [typed, setTyped] = useState('')
   const [open, setOpen] = useState<{ record: SaleRecord; text: string } | null>(null)
@@ -61,7 +62,7 @@ export function Receipts({ binding, onClose }: { binding: Binding; onClose: () =
               {recent.map((s) => (
                 <li key={s.sale.id}><button onClick={() => void show(s)}>
                   <span className="name">{s.sale.receipt_no}<small>{time(s.sale.sold_at)} · {s.payments.map((p) => p.method).join(' + ')}</small></span>
-                  <span className="amount">{formatPence(Math.round(s.sale.total * 100))}</span>
+                  {seeFigures && <span className="amount">{formatPence(Math.round(s.sale.total * 100))}</span>}
                 </button></li>
               ))}
               {recent.length === 0 && <li className="muted none">No sales have been made on this till yet.</li>}

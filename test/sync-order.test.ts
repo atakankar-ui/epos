@@ -1,5 +1,6 @@
 // Sync can never get stuck: refused records go to the back, good ones go first, and nothing is sent
 // before the sale it belongs to.
+import { startDay } from './helpers/day'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -33,7 +34,7 @@ const later = (ms: number) => new Date(Date.now() + ms)
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'till-sync-'))
   db = new LocalDb(join(dir, 'till.sqlite'))
-  db.bind(binding)
+  db.bind(binding); startDay(db)
 })
 afterEach(() => { db.close(); rmSync(dir, { recursive: true, force: true }) })
 
@@ -97,6 +98,8 @@ describe('the order things are sent in', () => {
   })
 
   it('day openings still go on their own, first', () => {
+    db.closeDay({ id: 'test-day', closedBy: null, countedPence: null, at: new Date().toISOString(), report: {} as never })
+    db.markOtherSynced('close:test-day')
     db.openDay({ id: 'day-1', openedBy: null, floatPence: 0, at: new Date().toISOString() })
     const a = audit()
     expect(db.pendingOther(10, true).map((o) => o.kind)).toEqual(['day_open'])

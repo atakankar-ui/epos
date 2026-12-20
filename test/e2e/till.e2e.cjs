@@ -60,7 +60,7 @@ function handle(route) {
   if (p.startsWith('/auth/v1/')) return route.fulfill({ status: 204, headers: cors })
   if (p === '/rest/v1/rpc/current_org') return json(route, server.actingOrg)
   if (p === '/rest/v1/orgs') return json(route, { id: org, name: 'Corner Test Shop' })
-  if (p === '/rest/v1/memberships') return json(route, { role: 'buyer' })
+  if (p === '/rest/v1/memberships') return json(route, { role: server.role ?? 'buyer' })
   if (p === '/rest/v1/products' && req.method() === 'PATCH' && (url.searchParams.get('id') ?? '').startsWith('in.')) { // many products marked for an age check at once
     const ids = url.searchParams.get('id').slice(4, -1).split(','), body = req.postDataJSON(), hit = products.filter((x) => ids.includes(x.id))
     hit.forEach((x) => Object.assign(x, body))
@@ -76,8 +76,10 @@ function handle(route) {
   }
   if (p === '/rest/v1/products') {
     if (req.method() === 'HEAD') return route.fulfill({ status: 200, headers: { ...cors, 'content-range': `*/${products.length}` }, body: '' })
-    const offset = Number(url.searchParams.get('offset') ?? 0), limit = Number(url.searchParams.get('limit') ?? 1000)
-    return json(route, products.slice(offset, offset + limit))
+    // The till asks page by page: "the next 1,000 after this id" (v0.20.2), as the real database answers it.
+    const after = (url.searchParams.get('id') ?? '').replace(/^gt\./, ''), limit = Number(url.searchParams.get('limit') ?? 1000)
+    const sorted = [...products].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0))
+    return json(route, sorted.filter((x) => !after || x.id > after).slice(0, limit))
   }
   if (p === '/rest/v1/tills') {
     if (req.method() === 'POST') {
@@ -118,7 +120,11 @@ function handle(route) {
     return json(route, server.staff)
   }
   const table = p.replace('/rest/v1/', '')
-  if (server.rows[table] && req.method() === 'GET') return json(route, [...server.rows[table].values()])
+  if (server.rows[table] && req.method() === 'GET') {
+    // "column = value" filters are honoured, as the real database does (the refund page asks for one sale's card refunds).
+    const wanted = [...url.searchParams.entries()].filter(([k, v]) => k !== 'select' && v.startsWith('eq.')).map(([k, v]) => [k, v.slice(3)])
+    return json(route, [...server.rows[table].values()].filter((row) => wanted.every(([k, v]) => String(row[k]) === v)))
+  }
   if (table === 'day_sessions' && req.method() === 'PATCH') { // close a day: only one that is still open, as the real rule says
     const row = server.rows.day_sessions.get(url.searchParams.get('id').replace('eq.', ''))
     if (row && !row.closed_at) Object.assign(row, req.postDataJSON())
@@ -167,7 +173,10 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   await launch()
   await win.fill('input[type=email]', 'owner@example.com')
   await win.fill('input[type=password]', 'x')
+  server.role = 'staff'
   await win.click('button[type=submit]')
+  await win.waitForSelector('[data-testid=connect-staff]'); assert.match(await win.textContent('[data-testid=connect-staff]'), /This is a Staff login\. A till has to be connected with a Buyer login/); assert.equal(await win.locator('[data-testid=connect-yes]').count(), 0); assert.deepEqual(server.tills.map((t) => t.receipt_prefix), ['T1']); await shot('connect-staff')
+  server.role = 'buyer'; await win.click('text=Check again'); step('a Staff login cannot connect a till: it is told to use a Buyer login, and nothing is registered')
   await win.waitForSelector('[data-testid=connect-shop]'); assert.match(await win.textContent('[data-testid=connect-shop]'), /Connect this PC to Corner Test Shop\?/); assert.deepEqual(server.tills.map((t) => t.receipt_prefix), ['T1'])
   await win.waitForSelector('text=This is a test shop'); await shot('connect'); step('after sign-in the till says which shop it is about to join and registers nothing until that is confirmed')
   await win.click('[data-testid=connect-yes]')
@@ -194,7 +203,7 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   await scan('250'); assert.equal(await total(), '£6.68'); step('item with no price asks for one, then sells at £2.50')
   await win.keyboard.type('5'); await win.click('.actions >> text=Qty'); assert.equal(await total(), '£16.68'); step('typed quantity applied to the selected line')
   await win.click('.actions >> text=+ 1'); assert.equal(await total(), '£19.18')
-  await win.click('.actions >> text=− 1'); assert.equal(await total(), '£16.68'); step('+1 and −1 buttons')
+  await win.click('.actions >> text=− 1'); await because('Scanned by mistake'); assert.equal(await total(), '£16.68'); step('+1 and −1 buttons: taking one off asks why and is logged, like any void')
   await win.click('.line >> text=White Bread'); await win.click('text=Void line')
   await scan('5000112637922'); assert.equal(await total(), '£16.68') // a scan while the reason box is open adds nothing
   await because('Scanned by mistake')
@@ -244,8 +253,8 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   const items1 = [...server.rows.sale_items.values()]
   assert.deepEqual(items1.map((i) => [i.line_no, i.product_id, i.quantity, i.line_total, i.vat_rate, i.vat_amount, i.voided]), [[1, 'a1', 2, 2.98, 0.2, 0.5, false], [2, 'a2', 1, 1.2, 0, 0, true], [3, 'a5', 1, 0.99, 0, 0, false]])
   assert.deepEqual([...server.rows.payments.values()].map((p) => [p.sale_id, p.method, p.amount, p.tendered, p.change_given]), [[sale1.id, 'cash', 3.97, 5, 1.03]]); step('online sale: saved, receipt T2-000001, and the database got the sale, its 3 lines (product id + quantity on each) and the payment')
-  assert.deepEqual([...server.rows.audit_log.values()].map((a) => [a.action, a.reason, a.amount, a.staff_id]), [['void_line', 'Scanned by mistake', 1.2, null], ['void_sale', 'Customer changed their mind', 38.46, null], ['void_sale', 'Scanned by mistake', 2.2, null], ['void_line', 'Wrong item or price', 1.2, null]])
-  assert.equal(audits('void_line')[0].details.name, 'White Bread 800g'); step('audit log: both voided lines and the voided sale were logged with reason, amount and time, and sent')
+  assert.deepEqual([...server.rows.audit_log.values()].map((a) => [a.action, a.reason, a.amount, a.staff_id]), [['void_line', 'Scanned by mistake', 2.5, null], ['void_line', 'Scanned by mistake', 1.2, null], ['void_sale', 'Customer changed their mind', 38.46, null], ['void_sale', 'Scanned by mistake', 2.2, null], ['void_line', 'Wrong item or price', 1.2, null]])
+  assert.equal(audits('void_line')[1].details.name, 'White Bread 800g'); assert.deepEqual([audits('void_line')[0].details.quantity, audits('void_line')[0].details.of], [1, 6]); step('audit log: both voided lines and the voided sale were logged with reason, amount and time, and sent')
 
   // ----- internet goes down -----
   await setNet(false); await linkIs('Offline'); step('internet off: shows "Offline"')
@@ -603,13 +612,16 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   await win.click('text=Next customer'); await saved(); assert.match(await message(), /plus £10\.00 cashback\. Receipt T2-000015/); await waitingIs(0)
   const cbSale = [...server.rows.sales.values()].find((x) => x.receipt_no === 'T2-000015'), cbText = jobs()[moveJobs + 1].toString('latin1')
   assert.deepEqual([...server.rows.payments.values()].filter((x) => x.sale_id === cbSale.id).map((x) => [x.method, x.amount]), [['card', 1.49]]); assert.equal(cbSale.total, 1.49); assert.equal(cbSale.cashbackPence, undefined)
-  assert.deepEqual(audits('cashback').map((a) => [a.sale_id, a.amount]), [[cbSale.id, 10]]); assert.ok(jobs()[moveJobs].includes(KICK) && cbText.includes('Cashback') && cbText.includes('Taken on card') && cbText.includes('\x9c11.49'))
+  assert.deepEqual(audits('cashback').map((a) => [a.sale_id, a.amount, a.approved_by, a.details.receipt_no]), [[cbSale.id, 10, 'staff-1', 'T2-000015']]); assert.ok(jobs()[moveJobs].includes(KICK) && cbText.includes('Cashback') && cbText.includes('Taken on card') && cbText.includes('\x9c11.49'))
   await win.waitForSelector('[data-testid=cashback]', { state: 'detached' }); step('cashback: card takes sale + cashback, cash refused, drawer opens, receipt shows it, the sale itself is unchanged, logged')
 
   await win.click('.topbar >> text=Dashboard'); await win.click('[data-testid=dash-reports]'); await win.click('text=X report')
   const xCash = await win.textContent('[data-testid=report]'); await shot('x-report-cash')
   assert.ok(/Paid out \(1\)\s+-£15\.00/.test(xCash) && /Lifted to the safe \(1\)\s+-£20\.00/.test(xCash) && /Cashback given \(1\)\s+-£10\.00/.test(xCash), xCash)
   await win.click('.report >> text=Back'); await win.click('.tender >> text=Close'); step('X report: paid out, lift and cashback are taken off what should be in the drawer')
+  await win.click('.topbar >> text=Dashboard'); await win.click('[data-testid=dash-reports]'); await win.click('text=Z report'); await win.click('text=Skip the cash count')
+  await win.waitForSelector('[data-testid=card-check-needed]'); assert.equal(await win.locator('text=Skip the card check').count(), 0); await shot('z-cashback-day')
+  await win.click('.approval >> text=Cancel'); await win.click('.tender >> text=Close'); step('on a day with cashback the card machine total cannot be skipped at the Z report')
 
   // ----- v0.20.1: a scan or a key can never be money, and can never press a button -----
   const salesBefore = server.rows.sales.size
@@ -629,7 +641,7 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   await win.keyboard.type('654321'); await win.waitForTimeout(350); await totalIs('£2.00'); await win.click('text=Void sale'); await because('Scanned by mistake'); step('a 6-digit barcode from a scanner that sends no Enter is added straight away, not one scan late')
   const overridesBefore = audits('price_override').length
   await scan('5000112637922'); await win.keyboard.type('99'); await win.click('.actions >> text=Price'); await win.waitForSelector('text=Allowed by Amy'); await because('Damaged packaging'); await totalIs('£0.99')
-  await win.click('.actions >> text=+ 1'); await totalIs('£1.98'); await win.click('.actions >> text=− 1'); await totalIs('£0.99'); await waitingIs(0)
+  await win.click('.actions >> text=+ 1'); await totalIs('£1.98'); await win.click('.actions >> text=− 1'); await because('Customer changed their mind'); await totalIs('£0.99'); await waitingIs(0)
   const raised = audits('price_override').slice(overridesBefore); assert.deepEqual(raised.map((a) => [a.reason, a.details.quantity_to ?? null, a.approved_by]), [['Damaged packaging', null, 'staff-1'], ['Quantity raised on a reduced line', 2, 'staff-1']])
   await win.click('text=Void sale'); await because('Scanned by mistake'); step('selling more of a line at a manager-approved price needs the manager again and its own log entry; selling fewer does not')
 
@@ -694,7 +706,7 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
 
   // ----- v0.20.0: backup -----
   await openSetup(); await win.waitForSelector('[data-testid=backup-last]'); assert.match(await win.textContent('[data-testid=backup-copy]'), /No second copy/)
-  await win.click('[data-testid=backup-now]'); await win.waitForSelector('[data-testid=backup-note] >> text=Backed up.')
+  await win.click('[data-testid=backup-now]'); await win.waitForSelector('[data-testid=backup-note] >> text=Backed up.'); assert.equal((await win.evaluate(() => window.till.backup.status())).background, true, 'the backup was made in the background, not on the till\'s own thread'); assert.deepEqual(fs.readdirSync(backups).filter((f) => f.endsWith('.part')), [])
   await win.click('[data-testid=backup-also]'); await win.waitForSelector('[data-testid=backup-note] >> text=Second copy made.'); assert.match(await win.textContent('[data-testid=backup-copy]'), /Also copied to: .*usb/)
   assert.deepEqual(fs.readdirSync(path.join(desktop, 'usb')), fs.readdirSync(backups)); await shot('backup'); step('Setup: Back up now, and a second copy to a chosen folder (a USB stick or OneDrive)')
   await win.click('text=Back to till')

@@ -16,6 +16,15 @@ export async function findSale(receiptNo: string, online: boolean): Promise<Sale
   return { sale, items: [...sale_items].sort((a, b) => a.line_no - b.line_no), payments }
 }
 
+// Pence of this sale already refunded to a card (here, and on other tills when online).
+export async function cardRefunded(record: SaleRecord, online: boolean): Promise<number> {
+  if (!online) return window.till.local.cardRefundedHere(record.sale.id, false)
+  const unsent = await window.till.local.cardRefundedHere(record.sale.id, true)
+  const { data, error } = await supabase.from('refunds').select('total').eq('sale_id', record.sale.id).eq('method', 'card')
+  if (error) throw new Error(error.message)
+  return unsent + ((data ?? []) as Array<{ total: number }>).reduce((sum, r) => sum + Math.round(Number(r.total) * 100), 0)
+}
+
 export async function alreadyRefunded(record: SaleRecord, online: boolean): Promise<Refunded> {
   if (!online) return window.till.local.refundedHere(record.sale.id, false)
   // Online: what the database knows, plus anything done here that has not been sent yet.

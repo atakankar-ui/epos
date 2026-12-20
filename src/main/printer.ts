@@ -8,7 +8,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { plainPortError, plainPrinterError, printerTrouble, validPort, type PortInfo, type PrinterChoice } from '../shared/hardware'
-import { HELPER_SCRIPT, POWERSHELL_ARGS, powershellHelper, RAW_PRINTER_CLASS, viaHelper, WinHelper, type HelperCommand, type HelperReply } from './winhelper'
+import { HELPER_SCRIPT, HelperDown, POWERSHELL_ARGS, powershellHelper, RAW_PRINTER_CLASS, viaHelper, WinHelper, type HelperCommand, type HelperReply } from './winhelper'
 import { spawn } from 'node:child_process'
 
 function sendOnceToNetwork(host: string, port: number, bytes: Uint8Array): Promise<void> {
@@ -68,6 +68,7 @@ let helper: WinHelper | null = null
 // Start it with the till and wake it with a ping, so the first sale of the day is not the slow one.
 export function startWindowsHelper(folder: string): void {
   if (process.platform !== 'win32' || process.env.TILL_PRINT_TO_FILE || helper) return
+  helperFolder = folder
   try {
     helper = new WinHelper({ start: powershellHelper(folder) })
     helper.start()
@@ -80,6 +81,32 @@ export function startWindowsHelper(folder: string): void {
 export function stopWindowsHelper(): void {
   helper?.stop()
   helper = null
+  displayHelper?.stop()
+  displayHelper = null
+}
+
+// The customer display has a helper of its own. A display's port that hangs (a lead pulled out, a
+// Bluetooth port that has gone away) can hold its helper for seconds: the cash drawer and the printer
+// must never be waiting behind that. If it stops answering it is left alone for a minute, then tried
+// with a fresh helper. Display writes are never retried or done another way: the next view replaces them.
+let helperFolder: string | null = null
+let displayHelper: WinHelper | null = null
+let displayDownAt = 0
+async function writeDisplayPort(command: HelperCommand): Promise<void> {
+  if (!helperFolder) throw new Error('The customer display cannot be reached on this PC.')
+  if (displayHelper?.givenUp) {
+    if (Date.now() - displayDownAt < 60_000) throw new Error('The customer display is not answering. Check its lead; the till will try again in a minute.')
+    displayHelper.stop()
+    displayHelper = null
+  }
+  if (!displayHelper) displayHelper = new WinHelper({ start: powershellHelper(helperFolder), timeoutMs: 5000, maxStrikes: 2 })
+  try {
+    await displayHelper.request(command, displayHelper.running ? 5000 : 30000) // its first start compiles: allow longer
+  } catch (err) {
+    if (displayHelper.givenUp) displayDownAt = Date.now()
+    if (err instanceof HelperDown) throw new Error('The customer display did not answer.')
+    throw err
+  }
 }
 
 async function withTempFile<T>(bytes: Uint8Array, work: (file: string, folder: string) => Promise<T>): Promise<T> {
@@ -130,6 +157,7 @@ export async function writeToPort(port: string, baud: number, bytes: Uint8Array,
   try {
     await withTempFile(bytes, async (data, folder) => {
       const command: HelperCommand = { cmd: 'writePort', port: name, baud, file: data }
+      if (testPrefix === 'display') return writeDisplayPort(command)
       await viaHelper(helper, command, () => oneShotHelper(command, folder), (reply) => reply)
     })
   } catch (err) {

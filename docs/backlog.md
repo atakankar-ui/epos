@@ -101,36 +101,42 @@ or write another shop's till data; selling stays fast with a year of history.
 - [x] Connecting registered a till at once, with no "which shop?", and again on "Try again".
 - [x] A sale holding a product since deleted in Retail Aid was stuck half sent; a server hiccup counted as a refusal.
 
-### For v0.20.2 (no database change)
+### Fixed in v0.20.2
 
-- [ ] Cashback needs no manager and its log entry is written after the sale; the card check can be skipped.
-- [ ] Refunds on multi-buy or discounted lines: the screen total can differ by pence from what is saved, and
-      refunding a line a bit at a time can give back a penny more or less than was paid (round the running
-      total, not each part). VAT in partial refunds likewise.
-- [ ] Refund and no-receipt refund are saved before their log entry (do both in one main-process step).
-      A no-receipt refund never shows a drawer or slip failure.
-- [ ] Backup: always back up after a Z (today it is skipped if today's file exists); write to a temp name then
-      rename; thin out the second-copy folder; run it after the Z has printed and off the main thread; show a
-      failed backup on the Start the day page.
-- [ ] Opening Refund or Receipts reads every sale ever made (`recentSales` orders by `created_at` with no index).
-- [ ] Log entries (voids, paid out, lifts, no sale) are put in a day by the PC clock: stamp them with the day id.
-- [ ] A sale or refund can be saved with no open day (storage does not refuse); a Z whose log entry fails leaves
-      the selling screen up with no day.
-- [ ] Cashiers can see past Z totals in the Reports list and every sale's amount in Receipts.
-- [ ] Equipment: a failure that arrives after "Next customer" is never shown; a hanging COM port delays the
-      drawer and can kill the shared helper; a helper timeout can print twice; typing ":" in the printer address
-      wipes the printer choice.
-- [ ] The whole product list is downloaded every 10 minutes and on every save in Setup (needs `updated_at` on
-      products for a proper fix: database change), with row-offset paging that can drop or double a row.
-- [ ] Rolling back to 0.15.0 and forward again leaves sales out of the index (re-check counts at start-up).
-- [ ] "Build Windows installer" should refuse to run from a branch or to overwrite an existing release.
-- [ ] Smaller: no audit entry for product changes at the till; a demoted manager stays a manager until they
-      lock; lowering a quantity is an unlogged void; auto-lock only runs on the selling screen; reprints of a
-      past Z use today's shop details; voided-line and discount log amounts ignore offers; split-sale card
-      refund not limited to the card part; an offer changing during payment changes the total; the 21st parked
-      sale is dropped; "disk full" shows the wrong words; short codes (under 6) ending in Tab.
+- [x] Cashback needs a manager; its log entry is saved in the same step as the sale; on a day with cashback
+      the card machine's total cannot be skipped at the Z report.
+- [x] Refund sums round the running total (3 for £10.00 gives back exactly £10.00 however it is split, VAT
+      too), and the amount on the refund button is the amount saved.
+- [x] A refund, a no-receipt refund and a Z report are each saved in one step with their log entry. A
+      no-receipt refund now shows a drawer or slip failure.
+- [x] Backup: after every Z; written under a temporary name, then renamed; the second-copy folder keeps the
+      newest 14; made on a second thread, so the till never freezes for it; a failed backup shows on the
+      Start the day page.
+- [x] Refund and Receipts open at once however many sales the till holds.
+- [x] Log entries are stamped with the trading day (no longer placed by the PC clock).
+- [x] Storage refuses a sale or refund with no open day; the selling screen leaves as soon as the day closes.
+- [x] Cashiers no longer see takings in the list of past Z reports, or amounts in the Receipts list.
+- [x] Equipment: a failure arriving after "Next customer" is shown; the customer display has its own
+      helper, so a hung display port cannot hold up the drawer or printer; a job the helper never answered
+      is not sent a second time; the printer address box accepts ":" and pasted "address:port".
+- [x] Products are downloaded "after this id", so a row cannot be dropped or doubled while it comes down.
+- [x] Sales missing from the index (rolled back and forward again) are put in at start-up.
+- [x] "Build Windows installer" refuses any branch but main, and refuses to replace an existing release.
+- [x] Smaller: product changes at the till are logged (`product_change`); a demoted manager is signed out;
+      lowering a quantity asks why and is logged as a void; auto-lock works on every page; a reprinted Z
+      uses the shop details of its day; a voided line's logged amount allows for offers; a card refund is
+      limited to the card part; offers are fixed while the payment page is open; a 21st parked sale is
+      refused, not dropped; "disk full" is said in plain words; short codes ending in Tab.
+- [x] Connecting with a Staff login is refused in plain words (a till needs a Buyer login).
+
+### Still open (no database change)
+
+- [ ] The whole product list is still downloaded every 10 minutes and on every save in Setup. A proper fix
+      needs `updated_at` on products (a database change).
 - [ ] The main program trusts whatever the screen sends (staff list, refunds, drawer). With developer tools
-      gone this is no longer reachable from the keyboard, but the PIN check belongs in the main program.
+      gone this is not reachable from the keyboard, but the PIN check belongs in the main program.
+- [ ] Refunds made before v0.20.2 were rounded part by part; a line part-refunded before the update and
+      finished after it can still be a penny out.
 
 ### Needs a database change (propose to Atakan first)
 

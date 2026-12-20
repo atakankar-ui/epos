@@ -27,6 +27,8 @@ export function Tender(props: {
   // Paid and saved: next customer. `scanned` = a barcode scanned while the change page was still showing:
   // it belongs to the next customer's basket.
   onFinished: (done: Done & { summary: string }, scanned?: string) => void
+  // The drawer or printer failed after the cashier had already moved on to the next customer.
+  onLateFailure?: (text: string) => void
 }) {
   const { totalPence, online } = props
   const cashback = props.cashbackPence ?? 0
@@ -61,9 +63,13 @@ export function Tender(props: {
   }, [progressKey, onProgress])
 
   // The sale is already saved. Now open the drawer (cash) and print, without ever blocking the till.
+  const gone = useRef(false)
+  useEffect(() => { gone.current = false; return () => { gone.current = true } }, [])
   async function finish(next: Done & { summary: string }) {
     setDone(next)
     const result = await window.till.hardware.afterSale(next.saleId)
+    // A slow printer can answer after "Next customer" has been pressed: the failure is still told.
+    if (!result.ok && gone.current) return props.onLateFailure?.(`Receipt ${next.receiptNo} is saved, but ${failureWords(result)}`)
     if (!result.ok) setPrintNote({ ok: false, text: `The sale is saved, but ${failureWords(result)}` })
     else if (result.printed) setPrintNote({ ok: true, text: 'Receipt printed.' })
   }

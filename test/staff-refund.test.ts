@@ -1,3 +1,4 @@
+import { startDay } from './helpers/day'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -104,7 +105,7 @@ describe('refunds', () => {
 describe('refunds and audit in the till\'s own storage', () => {
   const binding: Binding = { orgId: 'org', orgName: 'Test Shop', userId: 'u', email: 'e', tillId: 'till', tillName: 'Till 1', receiptPrefix: 'T1' }
   let dir: string, db: LocalDb
-  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'till-db-')); db = new LocalDb(join(dir, 'till.sqlite')); db.bind(binding) })
+  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'till-db-')); db = new LocalDb(join(dir, 'till.sqlite')); db.bind(binding); startDay(db) })
   afterEach(() => { db.close(); rmSync(dir, { recursive: true, force: true }) })
 
   const draftSale = () => buildSale({ basket: setQty(addProduct(emptyBasket, cola, 'l1').basket, 'l1', 3), orgId: 'org', tillId: 'till', soldAt: new Date(), tender: { method: 'cash', tenderedPence: 447 }, newId })

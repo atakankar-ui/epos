@@ -17,7 +17,8 @@ import { buildIndex, type ProductIndex } from '../../../shared/products'
 import { buildSale, type Tender } from '../../../shared/sale'
 import { buildLooseRefund } from '../../../shared/refund'
 import { auditRow, type AuditAction } from '../../../shared/audit'
-import { activeStaff, managers, type Staff } from '../../../shared/staff'
+import { failureWords } from '../../../shared/hardware'
+import { activeStaff, idleLockMs, managers, type Staff } from '../../../shared/staff'
 import type { Basket } from '../../../shared/basket'
 import type { Binding } from '../../../shared/local'
 import { Selling } from './Selling'
@@ -38,6 +39,8 @@ export type TillTools = {
   hasStaff: boolean // false until the first staff member is added in Setup
   // Ask for a reason and, for manager-only actions, a manager's PIN. null = cancelled.
   ask: (ask: Ask) => Promise<Answer | null>
+  // Records were just saved on this PC by another route: count them as waiting and start sending.
+  saved: (records: number) => void
   // Write one entry in the audit trail.
   log: (entry: {
     action: AuditAction; reason: string | null; approvedBy?: string | null
@@ -153,13 +156,15 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
 
   // Someone who has been removed (or whose PIN changed elsewhere) is signed out.
   useEffect(() => {
-    if (current && !activeStaff(staff).some((s) => s.id === current.id && s.pinHash === current.pinHash)) setCurrent(null)
+    // ...and so is someone whose role changed: a manager made a cashier must not stay a manager until they lock.
+    if (current && !activeStaff(staff).some((s) => s.id === current.id && s.pinHash === current.pinHash && s.role === current.role)) setCurrent(null)
   }, [current, staff])
 
   const tools = useMemo<TillTools>(() => ({
     staffId: current?.id ?? null,
     hasStaff: activeStaff(staff).length > 0,
     ask: (ask) => new Promise((resolve) => setAsking({ ask, resolve })),
+    saved: (records) => { setStatus((s) => ({ ...s, waiting: s.waiting + records })); void sync() },
     log: async (entry) => {
       await window.till.local.logAudit(auditRow({
         id: crypto.randomUUID(), orgId: binding.orgId, tillId: binding.tillId, at: new Date(), staffId: current?.id ?? null, ...entry,
@@ -188,22 +193,43 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
     setSetup(true)
   }, [staff, tools])
 
+  // Auto-lock away from the selling screen. The selling screen has its own (it knows about the basket);
+  // this one covers a till left on Setup, Reports, Receipts, a refund or the Start the day page. Nothing
+  // unsaved is lost: those pages save as they go. Either way, locking shuts whatever page was open.
+  const lockNow = useCallback(() => {
+    setSetup(false); setStartCheck(false); setRefunding(false); setReporting(false); setReceipts(false); setMenu(false)
+    setCurrent(null)
+  }, [])
+  const [lockAfter, setLockAfter] = useState<number | null>(null)
+  useEffect(() => { if (!setup) void window.till.hardware.getConfig().then((c) => setLockAfter(idleLockMs(c.autoLock)), () => undefined) }, [setup])
+  const away = useRef(false)
+  away.current = !!current && !asking && (setup || !day) // with a day open and Setup shut, the selling screen is up and locks itself
+  useEffect(() => {
+    if (lockAfter === null) return
+    let last = Date.now()
+    const touch = () => { last = Date.now() }
+    for (const name of ['keydown', 'pointerdown', 'touchstart'] as const) window.addEventListener(name, touch, true)
+    const timer = setInterval(() => {
+      if (!away.current) { last = Date.now(); return }
+      if (Date.now() - last < lockAfter) return
+      lockNow()
+    }, 5000)
+    return () => { clearInterval(timer); for (const name of ['keydown', 'pointerdown', 'touchstart'] as const) window.removeEventListener(name, touch, true) }
+  }, [lockAfter, lockNow])
+
   // Save the sale on this PC first. Only then is it "done"; sending happens after.
-  const completeSale = useCallback(async (basket: Basket, tender: Tender | Tender[], saleId?: string, cashbackPence = 0) => {
+  const completeSale = useCallback(async (basket: Basket, tender: Tender | Tender[], saleId?: string, cashbackPence = 0, cashbackApprovedBy: string | null = null) => {
     const draft = buildSale({
       basket, orgId: binding.orgId, tillId: binding.tillId, staffId: current?.id ?? null, soldAt: new Date(),
       tender, saleId, newId: () => crypto.randomUUID(), cashbackPence,
     })
-    const saved = await window.till.local.saveSale(draft)
-    setStatus((s) => ({ ...s, waiting: s.waiting + 1 }))
-    if (cashbackPence > 0) {
-      // The sale (with its cashback) is already safe on this PC and counted in the day's report. This entry
-      // is how the shop's records hear about it; it must never undo a sale the card machine has approved.
-      await window.till.local.logAudit(auditRow({
-        id: crypto.randomUUID(), orgId: binding.orgId, tillId: binding.tillId, at: new Date(), staffId: current?.id ?? null,
-        action: 'cashback', reason: null, saleId: saved.saleId, amountPence: cashbackPence, details: { receipt_no: saved.receiptNo },
-      })).then(() => setStatus((s) => ({ ...s, waiting: s.waiting + 1 })), () => undefined)
-    }
+    // A sale with cashback and its log entry are saved in one step on the till: never one without the other.
+    const logs = cashbackPence > 0 ? [auditRow({
+      id: crypto.randomUUID(), orgId: binding.orgId, tillId: binding.tillId, at: new Date(), staffId: current?.id ?? null,
+      action: 'cashback', reason: null, approvedBy: cashbackApprovedBy, saleId: draft.sale.id, amountPence: cashbackPence,
+    })] : []
+    const saved = await window.till.local.saveSale(draft, logs)
+    setStatus((s) => ({ ...s, waiting: s.waiting + 1 + logs.length }))
     void sync()
     return saved
   }, [binding, current, sync])
@@ -224,22 +250,30 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
       orgId: binding.orgId, tillId: binding.tillId, at: new Date(), newId: () => crypto.randomUUID(),
     })
     const totalPence = Math.round(draft.refund.total * 100)
-    const saved = await window.till.local.saveRefund(draft)
-    await tools.log({
-      action: 'refund', reason: answer.reason, approvedBy: answer.approvedBy, refundId: saved.refundId, amountPence: totalPence,
-      details: { receipt_no: saved.receiptNo, no_receipt: true, method: 'cash', items: draft.items.map((i) => ({ name: i.name, quantity: i.quantity })) },
-    })
-    void window.till.hardware.afterRefund(saved.refundId)
-    return { receiptNo: saved.receiptNo, totalPence }
-  }, [binding, current, tools])
+    const saved = await window.till.local.saveRefund(draft, auditRow({
+      id: crypto.randomUUID(), orgId: binding.orgId, tillId: binding.tillId, at: new Date(), staffId: current?.id ?? null,
+      action: 'refund', reason: answer.reason, approvedBy: answer.approvedBy, refundId: draft.refund.id, amountPence: totalPence,
+      details: { no_receipt: true, method: 'cash', items: draft.items.map((i) => ({ name: i.name, quantity: i.quantity })) },
+    }))
+    setStatus((s) => ({ ...s, waiting: s.waiting + 2 }))
+    void sync()
+    // The drawer and the slip come after the save and can never undo it; a failure is told to the cashier.
+    const equipment = window.till.hardware.afterRefund(saved.refundId).then((r) => (r.ok ? null : failureWords(r)), () => 'the drawer and the slip could not be reached.')
+    return { receiptNo: saved.receiptNo, refundId: saved.refundId, totalPence, equipment }
+  }, [binding, current, sync])
 
   // A product added or corrected at the till: save it for the whole shop, then into this till's own copy.
   const saveProduct = useCallback(async (productId: string | null, input: ProductInput) => {
+    // It changes what every till and phone in the shop charges, so it goes in the log first, like a price change.
+    await tools.log({
+      action: 'product_change', reason: null, amountPence: input.pricePence,
+      details: { product_id: productId, new_product: !productId, name: input.name, barcode: input.barcode, vat_rate: input.vatRate, ...(input.minAge !== undefined ? { min_age: input.minAge } : {}) },
+    })
     const product = productId ? await fixProduct(binding, productId, input) : await addProduct(binding, input)
     await window.till.local.upsertProduct(product)
     setIndex((current) => buildIndex([...(current?.all ?? []).filter((p) => p.id !== product.id), product]))
     return product
-  }, [binding])
+  }, [binding, tools])
 
   if (setup) {
     return (
@@ -284,17 +318,17 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
       ) : (
         <Selling
           index={index} offers={offers} buttons={buttons} packs={packs} onSavePack={savePack} tillName={binding.tillName} onPay={completeSale} onLooseRefund={looseRefund} onSaveProduct={saveProduct} onReceipts={() => setReceipts(true)} online={status.link === 'online'} tillId={binding.tillId}
-          tools={tools} blocked={!!asking || refunding || reporting || receipts}
+          tools={tools} blocked={!!asking || refunding || reporting || receipts} idlePage={!asking && (refunding || reporting || receipts)}
           onRefund={() => setRefunding(true)} onReports={() => setReporting(true)}
-          onSetup={() => void openSetup()} dayId={day.id} who={current?.name ?? null} seeFigures={!current || current.role === 'manager'} waiting={status.waiting} menu={menu} setMenu={setMenu} onLock={current ? () => setCurrent(null) : undefined}
+          onSetup={() => void openSetup()} dayId={day.id} who={current?.name ?? null} seeFigures={!current || current.role === 'manager'} waiting={status.waiting} menu={menu} setMenu={setMenu} onLock={current ? lockNow : undefined}
         />
       )}
 
       {refunding && <Refund binding={binding} online={status.link === 'online'} tools={tools} onClose={() => setRefunding(false)} />}
-      {receipts && <Receipts binding={binding} onClose={() => setReceipts(false)} />}
+      {receipts && <Receipts binding={binding} seeFigures={!current || current.role === 'manager'} onClose={() => setReceipts(false)} />}
       {reporting && (
         <Reports
-          binding={binding} day={day ?? null} tools={tools} onClose={() => setReporting(false)}
+          binding={binding} day={day ?? null} tools={tools} seeFigures={!current || current.role === 'manager'} onClose={() => setReporting(false)}
           onClosed={() => { setDay(null); setStatus((s) => ({ ...s, waiting: s.waiting + 1 })); void sync() }}
         />
       )}

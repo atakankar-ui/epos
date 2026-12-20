@@ -1,4 +1,5 @@
 // The till PC's own storage, tested against a real database file.
+import { startDay } from './helpers/day'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -54,14 +55,14 @@ describe('local storage', () => {
   })
 
   it('gives each sale the next receipt number', () => {
-    db.bind(binding)
+    db.bind(binding); startDay(db)
     expect(db.saveSale(draft()).sale.receipt_no).toBe('T1-000001')
     expect(db.saveSale(draft()).sale.receipt_no).toBe('T1-000002')
     expect(db.getState().waiting).toBe(2)
   })
 
   it('survives the app closing: sales and numbering are still there', () => {
-    db.bind(binding)
+    db.bind(binding); startDay(db)
     const first = db.saveSale(draft())
     db.close()
     db = new LocalDb(file)
@@ -73,7 +74,7 @@ describe('local storage', () => {
   })
 
   it('hands back waiting sales oldest first and forgets them once sent', () => {
-    db.bind(binding)
+    db.bind(binding); startDay(db)
     const a = db.saveSale(draft()), b = db.saveSale(draft()), c = db.saveSale(draft())
     expect(db.pendingSales(2).map((s) => s.id)).toEqual([a.sale.id, b.sale.id])
     db.markSynced(a.sale.id)
@@ -82,7 +83,7 @@ describe('local storage', () => {
   })
 
   it('a refused sale is kept, counted and tried again; sending it later clears the refusal', () => {
-    db.bind(binding)
+    db.bind(binding); startDay(db)
     const a = db.saveSale(draft())
     db.markRefused(a.sale.id, 'new row violates row-level security policy')
     expect(db.getState()).toMatchObject({ waiting: 1, refused: 1, lastRefusal: 'new row violates row-level security policy' })
@@ -94,7 +95,7 @@ describe('local storage', () => {
   })
 
   it('knows which products this till sells most', () => {
-    db.bind(binding)
+    db.bind(binding); startDay(db)
     const sell = (p: Product, qty: number) => db.saveSale(buildSale({
       basket: setQty(addProduct(emptyBasket, p, 'l').basket, 'l', qty), orgId: 'org', tillId: 'till', soldAt: new Date(),
       tender: { method: 'cash', tenderedPence: 99999 }, newId: () => `id-${++n}`,
@@ -106,13 +107,13 @@ describe('local storage', () => {
   })
 
   it('refuses a sale made for a different till', () => {
-    db.bind(binding)
+    db.bind(binding); startDay(db)
     expect(() => db.saveSale(draft('other-till'))).toThrow(/different till/)
     expect(db.getState().waiting).toBe(0)
   })
 
   it('will not disconnect while sales are waiting, and never reuses a receipt number after reconnecting', () => {
-    db.bind(binding)
+    db.bind(binding); startDay(db)
     db.replaceProducts([cola])
     const a = db.saveSale(draft())
     expect(() => db.unbind()).toThrow(/still waiting/)
@@ -120,7 +121,7 @@ describe('local storage', () => {
     db.markSynced(a.sale.id)
     db.unbind()
     expect(db.getState()).toMatchObject({ binding: null, productCount: 0 })
-    db.bind(binding)
+    db.bind(binding); startDay(db)
     expect(db.saveSale(draft()).sale.receipt_no).toBe('T1-000002')
   })
 })

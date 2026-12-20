@@ -11,13 +11,18 @@ let ageColumn = true
 
 export async function loadProducts(onProgress?: (loaded: number) => void): Promise<Product[]> {
   const products: Product[] = []
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await supabase
+  // Each page starts after the last id of the one before ("everything after X"), not at a row count:
+  // a product added or archived in Retail Aid while the list is coming down cannot make a row be
+  // skipped or arrive twice.
+  for (let after: string | null = null; ;) {
+    let query = supabase
       .from('products')
       .select(ageColumn ? `${BASE}, min_age` : BASE)
       .eq('archived', false)
       .order('id')
-      .range(from, from + PAGE - 1)
+      .limit(PAGE)
+    if (after) query = query.gt('id', after)
+    const { data, error } = await query
     if (error && ageColumn && /min_age/.test(error.message)) {
       ageColumn = false
       return loadProducts(onProgress)
@@ -27,6 +32,7 @@ export async function loadProducts(onProgress?: (loaded: number) => void): Promi
     for (const row of rows) products.push(toProduct(row))
     onProgress?.(products.length)
     if (rows.length < PAGE) break
+    after = rows[rows.length - 1].id
   }
   return products
 }

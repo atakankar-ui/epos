@@ -1,4 +1,5 @@
 // v0.20.1: fixes from the ten-area audit that are not covered by the sync and scanner tests.
+import { startDay } from './helpers/day'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -72,7 +73,7 @@ describe('a damaged file, and putting a backup back', () => {
 
   it('one unreadable sale does not stop the till from starting', () => {
     const file = join(dir, 'till.sqlite')
-    let db = new LocalDb(file); db.bind(binding)
+    let db = new LocalDb(file); db.bind(binding); startDay(db)
     const good = sale(db); const bad = sale(db)
     db.close()
     const { DatabaseSync } = require('node:sqlite') as typeof import('node:sqlite')
@@ -89,7 +90,7 @@ describe('a damaged file, and putting a backup back', () => {
 
   it('a whole file passes the check; a file cut short does not open or does not pass', () => {
     const file = join(dir, 'till.sqlite')
-    const db = new LocalDb(file); db.bind(binding)
+    const db = new LocalDb(file); db.bind(binding); startDay(db)
     for (let i = 0; i < 40; i++) sale(db)
     expect(() => db.check()).not.toThrow()
     const backup = db.backup(join(dir, 'backups'))
@@ -104,7 +105,7 @@ describe('a damaged file, and putting a backup back', () => {
 
   it('after a restore every number run is well clear, even one never used, and stale things are cleared', () => {
     const file = join(dir, 'till.sqlite')
-    const db = new LocalDb(file); db.bind(binding)
+    const db = new LocalDb(file); db.bind(binding); startDay(db)
     sale(db)
     db.setParked([{ id: 'x', basket: emptyBasket, parkedAt: new Date().toISOString(), staffId: null }])
     db.setMeta('equipment_check', '{"completedAt":"2026-12-01T10:00:00Z","answers":{}}')

@@ -2,7 +2,7 @@
 // that is confirmed registers the till and downloads the products.
 import { useEffect, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
-import { connectTill, findShop } from '../lib/connect'
+import { STAFF_LOGIN, connectTill, findShop } from '../lib/connect'
 import type { ShopInfo } from '../lib/shop'
 import type { Binding } from '../../../shared/local'
 
@@ -43,6 +43,13 @@ export function Connect({ userId, email, onDone }: { userId: string; email: stri
         {error && <p className="error" role="alert">{offline ? 'No internet connection.' : error}</p>}
         {progress ? (
           <p className="big">{progress}</p>
+        ) : shop && shop.role !== 'buyer' ? (
+          <>
+            <p className="error" role="alert" data-testid="connect-staff">{STAFF_LOGIN}</p>
+            <p className="muted">This sign-in is a Staff login for {shop.name}. Nothing has been registered.</p>
+            <button className="primary" onClick={() => void supabase.auth.signOut()}>Sign out</button>
+            <button onClick={() => { setShop(null); setAttempt((n) => n + 1) }}>Check again</button>
+          </>
         ) : shop ? (
           <>
             <p className="big" data-testid="connect-shop">Connect this PC to <strong>{shop.name}</strong>?</p>
