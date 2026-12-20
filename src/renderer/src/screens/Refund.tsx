@@ -1,10 +1,11 @@
 // Giving money back for a past sale: find the receipt, pick the lines, a manager allows it.
 import { failureWords } from '../../../shared/hardware'
 import { useEffect, useState } from 'react'
-import { alreadyRefunded, findSale } from '../lib/refunds'
+import { alreadyRefunded, cardRefunded, findSale } from '../lib/refunds'
+import { auditRow } from '../../../shared/audit'
 import { formatPence } from '../../../shared/money'
 import { REFUND_REASONS } from '../../../shared/audit'
-import { buildRefund, normaliseReceiptNo, refundable, type Refunded } from '../../../shared/refund'
+import { buildRefund, cardRefundLimitPence, normaliseReceiptNo, refundable, refundTotalPence, type Refunded } from '../../../shared/refund'
 import type { SaleRecord } from '../../../shared/sale'
 import type { Binding } from '../../../shared/local'
 import type { TillTools } from './Till'
@@ -18,6 +19,7 @@ export function Refund({ binding, online, tools, onClose }: { binding: Binding; 
   const [record, setRecord] = useState<SaleRecord | null>(null)
   const [already, setAlready] = useState<Refunded>({})
   const [picks, setPicks] = useState<Record<string, number>>({})
+  const [cardLimit, setCardLimit] = useState(0) // pence that may still go back to a card for this sale
   const [toShelf, setToShelf] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -39,6 +41,7 @@ export function Refund({ binding, online, tools, onClose }: { binding: Binding; 
       if (!found) setError(`No sale with receipt ${receiptNo} was found.`)
       else {
         setAlready(await alreadyRefunded(found, online))
+        setCardLimit(cardRefundLimitPence(found, await cardRefunded(found, online)))
         setPicks({})
         setRecord(found)
       }
@@ -47,7 +50,8 @@ export function Refund({ binding, online, tools, onClose }: { binding: Binding; 
   }
 
   const lines = record ? refundable(record, already) : []
-  const totalPence = lines.reduce((sum, l) => sum + l.unitPence * (picks[l.itemId] ?? 0), 0)
+  // The same sums the saved refund uses, so the amount on the button is the amount that is saved.
+  const totalPence = record ? refundTotalPence(record, picks, already) : 0
   const pick = (id: string, qty: number, max: number) => setPicks((p) => ({ ...p, [id]: Math.max(0, Math.min(max, qty)) }))
 
   // A manager allows it first. Cash is then paid out straight away; a card refund waits for the cashier to
@@ -70,12 +74,16 @@ export function Refund({ binding, online, tools, onClose }: { binding: Binding; 
         record, picks, already, reason: answer.reason, staffId: tools.staffId, approvedBy: answer.approvedBy, returnToStock: toShelf, method,
         orgId: binding.orgId, tillId: binding.tillId, at: new Date(), newId: () => crypto.randomUUID(),
       })
-      const saved = await window.till.local.saveRefund(draft)
-      await tools.log({
-        action: 'refund', reason: answer.reason, approvedBy: answer.approvedBy, saleId: record.sale.id, refundId: saved.refundId, amountPence: totalPence,
-        details: { receipt_no: saved.receiptNo, original_receipt_no: record.sale.receipt_no, method, items: draft.items.map((i) => ({ name: i.name, quantity: i.quantity })) },
-      })
-      setDone({ ...saved, totalPence, method })
+      const paidPence = Math.round(draft.refund.total * 100)
+      if (method === 'card' && paidPence > cardLimit) throw new Error(`only ${formatPence(cardLimit)} of this sale was paid by card and not yet refunded to it.`)
+      // The refund and its log entry are saved in one step on the till: both, or neither.
+      const saved = await window.till.local.saveRefund(draft, auditRow({
+        id: crypto.randomUUID(), orgId: binding.orgId, tillId: binding.tillId, at: new Date(), staffId: tools.staffId,
+        action: 'refund', reason: answer.reason, approvedBy: answer.approvedBy, saleId: record.sale.id, refundId: draft.refund.id, amountPence: paidPence,
+        details: { original_receipt_no: record.sale.receipt_no, method, items: draft.items.map((i) => ({ name: i.name, quantity: i.quantity })) },
+      }))
+      tools.saved(2)
+      setDone({ ...saved, totalPence: paidPence, method })
       const result = await window.till.hardware.afterRefund(saved.refundId)
       if (!result.ok) setPrintNote({ ok: false, text: `The refund is saved, but ${failureWords(result)}` })
       else if (result.printed) setPrintNote({ ok: true, text: 'Refund slip printed.' })
@@ -161,8 +169,9 @@ export function Refund({ binding, online, tools, onClose }: { binding: Binding; 
             <button className="primary take" onClick={() => void start('cash')} disabled={busy || totalPence === 0}>
               {totalPence === 0 ? 'Choose what to refund' : `Refund ${formatPence(totalPence)} in cash`}
             </button>
-            {record.payments.some((pay) => pay.method === 'card') && cardOn && totalPence > 0 && (
-              <button className="take" onClick={() => void start('card')} disabled={busy}>Refund {formatPence(totalPence)} to the card (on the card machine)</button>
+            {record.payments.some((pay) => pay.method === 'card') && cardOn && totalPence > 0 && (totalPence <= cardLimit
+              ? <button className="take" onClick={() => void start('card')} disabled={busy}>Refund {formatPence(totalPence)} to the card (on the card machine)</button>
+              : <p className="muted" data-testid="card-limit">{cardLimit > 0 ? `Only ${formatPence(cardLimit)} of this sale can go back to the card (that is what was paid by card and not yet refunded). Refund more than that in cash.` : 'The card part of this sale has already been refunded. Anything more is refunded in cash.'}</p>
             )}
           </>
         )}

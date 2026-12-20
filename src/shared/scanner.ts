@@ -29,6 +29,9 @@ export const idleScan: ScanState = { chars: '', first: 0, last: 0, inFlight: fal
 
 export type ScanStep = {
   state: ScanState
+  // A Tab that came at scanner speed after a code too short to be recognised as a scan (a 4-digit shelf
+  // label, say): treat it as the Enter it stands for.
+  endsShort?: boolean
   // An earlier scan that ended by going quiet, finished off by this key arriving.
   before?: Scan
   //   pass  an ordinary key: handle it as typing. `begins` = it may be the first key of a scan, so
@@ -80,7 +83,7 @@ export function scanKey(state: ScanState, input: ScanKey, settings: ScannerSetti
 
   if (key === 'Enter' || key === 'Tab') {
     if (state.inFlight && sameBurst) return withBefore({ state: idleScan, action: 'scan', scan: finish(state, key, settings) })
-    return withBefore({ state: idleScan, action: 'pass' })
+    return withBefore({ state: idleScan, action: 'pass', ...(key === 'Tab' && sameBurst && state.chars.length >= 2 ? { endsShort: true } : {}) })
   }
   if (key.length !== 1) {
     // Shift, which a scanner presses for capital letters, changes nothing. Anything else ends a burst.

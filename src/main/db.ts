@@ -3,7 +3,7 @@
 // here. A sale is written to this file BEFORE anything else happens, so a power cut or
 // lost connection cannot lose it.
 import { DatabaseSync } from 'node:sqlite'
-import { mkdirSync, readdirSync, rmSync } from 'node:fs'
+import { mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Product } from '../shared/products'
 import type { Binding, DayCloseRow, DayData, DayOpenRow, LocalState, ParkedSale, PendingOther, PendingSale } from '../shared/local'
@@ -25,10 +25,22 @@ const RETRY_RULE = '(last_error is null or ? = 1 or last_tried_at is null or las
 
 export const BACKUP_NAME = /^till-\d{4}-\d{2}-\d{2}\.sqlite$/
 
+export function backupName(now = new Date()): string {
+  return `till-${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}.sqlite`
+}
+
+// Keep the newest `keep` backups in a folder; older ones go. Only files with a backup's exact name are touched.
+export function thinBackups(folder: string, keep = 14): void {
+  const old = readdirSync(folder).filter((name) => BACKUP_NAME.test(name)).sort().reverse().slice(keep)
+  for (const name of old) rmSync(join(folder, name), { force: true })
+}
+
 export class LocalDb {
   private db: DatabaseSync
+  readonly file: string
 
   constructor(file: string, options: { readOnly?: boolean } = {}) {
+    this.file = file
     this.db = new DatabaseSync(file, options.readOnly ? { readOnly: true } : {})
     if (options.readOnly) return // looking inside a backup: change nothing
     // If the file turns out to be damaged, let go of it before saying so. On Windows an open file is
@@ -101,12 +113,15 @@ export class LocalDb {
       create index if not exists outbox_day on outbox (kind, day_id);
       create index if not exists outbox_at on outbox (kind, at);
     `)
-    if (this.getMeta('fast_columns') !== '2') {
+    // A till rolled back to an older version and forward again has sales the index never heard of (the
+    // old version did not keep it up). Two quick counts say so, and the fill-in below runs again.
+    const counts = this.db.prepare('select (select count(*) from sales) as sales, (select count(*) from sale_index) as indexed').get() as { sales: number; indexed: number }
+    if (this.getMeta('fast_columns') !== '2' || counts.sales !== counts.indexed) {
       this.transaction(() => {
         this.db.exec(`
           delete from sale_index;
           delete from sold;
-          update outbox set day_id = json_extract(payload, '$.refund.day_session_id') where kind = 'refund' and day_id is null;
+          update outbox set day_id = json_extract(payload, '$.refund.day_session_id') where kind = 'refund';
           update outbox set at = json_extract(payload, '$.occurred_at') where kind = 'audit' and at is null;
         `)
         const index = this.db.prepare('insert into sale_index (sale_id, receipt_no, day_id, receipt_seq) values (?, ?, ?, ?)')
@@ -233,16 +248,20 @@ export class LocalDb {
   }
 
   // Give the sale the next receipt number and store it, as one step.
-  saveSale(draft: SaleDraft): SaleRecord {
+  // `logs` are log entries that belong to the sale (cashback): they are written in the same step, so
+  // there is never a sale with cashback and no entry for it, or the other way round.
+  saveSale(draft: SaleDraft, logs: AuditRow[] = []): SaleRecord {
     return this.transaction(() => {
       const binding = this.binding()
       if (!binding) throw new Error('This till is not connected to a shop.')
       if (draft.sale.till_id !== binding.tillId || draft.sale.org_id !== binding.orgId) {
         throw new Error('This sale belongs to a different till.')
       }
+      const day = this.currentDay()
+      if (!day) throw new Error('No day is open on this till. Start the day first.')
       const key = `next_seq:${binding.tillId}`
       const seq = Number(this.getMeta(key) ?? '1')
-      const stamped = { ...draft, sale: { ...draft.sale, day_session_id: this.currentDay()?.id ?? null } }
+      const stamped = { ...draft, sale: { ...draft.sale, day_session_id: day.id } }
       const record = withReceipt(stamped, binding.receiptPrefix, seq)
       this.db.prepare('insert into sales (id, receipt_seq, payload, created_at) values (?, ?, ?, ?)')
         .run(record.sale.id, seq, JSON.stringify(record), new Date().toISOString())
@@ -252,6 +271,7 @@ export class LocalDb {
       const tally = this.db.prepare('insert into sold (product_id, quantity) values (?, ?) on conflict (product_id) do update set quantity = quantity + excluded.quantity')
       for (const item of record.items) if (item.product_id && !item.voided) tally.run(item.product_id, item.quantity)
       this.setMeta(key, String(seq + 1))
+      for (const log of logs) this.logAudit({ ...log, sale_id: record.sale.id, details: { ...(log.details ?? {}), receipt_no: record.sale.receipt_no } })
       return record
     })
   }
@@ -305,20 +325,29 @@ export class LocalDb {
       .run(id, kind, JSON.stringify(payload), new Date().toISOString(), where.dayId ?? null, where.at ?? null)
   }
 
-  logAudit(row: AuditRow): void {
+  // `dayId` is only given by closeDay: the Z report's own entry is written once the day has closed, and
+  // is marked '' (no day) so it is never counted among a day's entries by its time.
+  logAudit(row: AuditRow, dayId?: string): void {
     const binding = this.binding()
     if (!binding || row.till_id !== binding.tillId || row.org_id !== binding.orgId) throw new Error('This record belongs to a different till.')
-    this.addToOutbox(row.id, 'audit', row, { at: row.occurred_at })
+    // The trading day it happened in is kept beside the entry (not in it: the shop's log has no such
+    // column), so the day's report does not depend on the PC clock being right.
+    this.addToOutbox(row.id, 'audit', row, { at: row.occurred_at, dayId: dayId ?? this.currentDay()?.id ?? null })
   }
 
-  saveRefund(draft: RefundDraft): RefundRecord {
+  // The refund and its log entry are written in one step: both are saved, or neither is.
+  saveRefund(draft: RefundDraft, log?: AuditRow): RefundRecord {
     return this.transaction(() => {
       const binding = this.binding()
       if (!binding) throw new Error('This till is not connected to a shop.')
       if (draft.refund.till_id !== binding.tillId || draft.refund.org_id !== binding.orgId) throw new Error('This refund belongs to a different till.')
+      const day = this.currentDay()
+      if (!day) throw new Error('No day is open on this till. Start the day first.')
       const key = `next_refund_seq:${binding.tillId}`
       const seq = Number(this.getMeta(key) ?? '1')
-      const record: RefundRecord = { ...draft, refund: { ...draft.refund, day_session_id: this.currentDay()?.id ?? null, receipt_no: refundReceiptNumber(binding.receiptPrefix, seq) } }
+      const record: RefundRecord = { ...draft, refund: { ...draft.refund, day_session_id: day.id, receipt_no: refundReceiptNumber(binding.receiptPrefix, seq) } }
+      // The log entry goes in first, as everywhere else: the entry, then the thing it is about.
+      if (log) this.logAudit({ ...log, refund_id: record.refund.id, details: { ...(log.details ?? {}), receipt_no: record.refund.receipt_no } })
       this.addToOutbox(record.refund.id, 'refund', record, { dayId: record.refund.day_session_id })
       this.setMeta(key, String(seq + 1))
       return record
@@ -337,9 +366,17 @@ export class LocalDb {
   }
 
   recentSales(limit: number): SaleRecord[] {
-    const rows = this.db.prepare('select payload from sales order by created_at desc, receipt_seq desc limit ?')
+    const rows = this.db.prepare('select payload from sales order by rowid desc limit ?') // newest first, without reading every sale
       .all(Math.max(1, Math.min(50, Math.floor(limit)))) as Array<{ payload: string }>
     return rows.map((r) => JSON.parse(r.payload) as SaleRecord)
+  }
+
+  // Pence already refunded to a card on this till for one sale.
+  cardRefundedHere(saleId: string, onlyUnsent: boolean): number {
+    const rows = this.db.prepare(
+      `select payload from outbox where kind = 'refund' and json_extract(payload, '$.refund.sale_id') = ?${onlyUnsent ? ' and synced_at is null' : ''}`,
+    ).all(String(saleId)) as Array<{ payload: string }>
+    return rows.map((r) => (JSON.parse(r.payload) as RefundRecord).refund).filter((r) => r.method === 'card').reduce((sum, r) => sum + Math.round(r.total * 100), 0)
   }
 
   // Quantities already refunded on this till for one sale: sale line id -> quantity.
@@ -440,7 +477,8 @@ export class LocalDb {
   }
 
   // The Z report: fix the figures and close the day. A closed day can never be changed.
-  closeDay(input: { id: string; closedBy: string | null; countedPence: number | null; at: string; report: Report }): DayInfo {
+  // `log` is the Z report's own log entry, written in the same step: the day is never closed without it.
+  closeDay(input: { id: string; closedBy: string | null; countedPence: number | null; at: string; report: Report }, log?: AuditRow): DayInfo {
     return this.transaction(() => {
       const open = this.currentDay()
       if (!open || open.id !== input.id) throw new Error('That day is not open on this till.')
@@ -448,6 +486,7 @@ export class LocalDb {
       this.db.prepare('update days set closed_at = ?, payload = ? where id = ? and closed_at is null').run(day.closedAt, JSON.stringify(day), day.id)
       const row: DayCloseRow = { id: day.id, closed_at: day.closedAt!, closed_by: day.closedBy, counted_cash: day.countedPence === null ? null : day.countedPence / 100, report: input.report }
       this.addToOutbox(`close:${day.id}`, 'day_close', row)
+      if (log) this.logAudit(log, '')
       return day
     })
   }
@@ -460,9 +499,10 @@ export class LocalDb {
       .map((r) => JSON.parse(r.payload) as SaleRecord)
     const refunds = (this.db.prepare("select payload from outbox where kind = 'refund' and day_id = ? order by seq").all(day.id) as Array<{ payload: string }>)
       .map((r) => JSON.parse(r.payload) as RefundRecord)
-    // Log entries have no day number of their own; they belong to the day they happened in.
-    const audits = (this.db.prepare("select payload from outbox where kind = 'audit' and at >= ? and at <= ? order by seq")
-      .all(day.openedAt, day.closedAt ?? '9999') as Array<{ payload: string }>).map((r) => JSON.parse(r.payload) as AuditRow)
+    // Log entries belong to the day that was open when they were written.
+    // (Entries written before v0.20.2 carry no day, so those are still placed by their time.)
+    const audits = (this.db.prepare("select payload from outbox where kind = 'audit' and (day_id = ? or (day_id is null and at >= ? and at <= ?)) order by seq")
+      .all(day.id, day.openedAt, day.closedAt ?? '9999') as Array<{ payload: string }>).map((r) => JSON.parse(r.payload) as AuditRow)
     return { day, sales, refunds, audits }
   }
 
@@ -523,12 +563,14 @@ export class LocalDb {
   // day. One per day: a second backup the same day replaces the first. The newest `keep` are kept.
   backup(folder: string, now = new Date(), keep = 14): string {
     mkdirSync(folder, { recursive: true })
-    const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
-    const file = join(folder, `till-${day}.sqlite`)
-    rmSync(file, { force: true })
-    this.db.prepare('vacuum into ?').run(file)
-    const old = readdirSync(folder).filter((name) => BACKUP_NAME.test(name)).sort().reverse().slice(keep)
-    for (const name of old) rmSync(join(folder, name), { force: true })
+    const file = join(folder, backupName(now))
+    // Written under another name first: if the power goes half way, yesterday's good backup of the same
+    // name is still there, and a half-written file is never mistaken for a backup.
+    const part = `${file}.part`
+    rmSync(part, { force: true })
+    this.db.prepare('vacuum into ?').run(part)
+    renameSync(part, file)
+    thinBackups(folder, keep)
     return file
   }
 

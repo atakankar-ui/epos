@@ -24,7 +24,13 @@ export type HelperCommand =
 export type HelperReply = { ok: true } & Record<string, unknown>
 
 // The helper itself let us down (not running, died, no answer). The job may still be done another way.
-export class HelperDown extends Error {}
+// `maybeDone`: the command had been handed over and no answer came back in time, so the job may in fact
+// have been done (a receipt can print and the reply still be lost). Such a job is never done a second time.
+export class HelperDown extends Error {
+  constructor(message: string, readonly maybeDone = false) { super(message) }
+}
+
+export const NO_ANSWER = 'Windows did not answer in time, so the till cannot tell whether this went through. Look before trying again.'
 
 // JSON with every non-ASCII character written as \uXXXX, so the pipe's character set cannot matter.
 export function asciiJson(value: unknown): string {
@@ -119,7 +125,11 @@ export class WinHelper {
     const id = this.nextId++
     return new Promise<HelperReply>((resolve, reject) => {
       const timer = setTimeout(() => {
-        if (this.waiting.has(id)) this.fail('The Windows helper did not answer in time.')
+        const mine = this.waiting.get(id)
+        if (!mine) return
+        this.waiting.delete(id)
+        mine.reject(new HelperDown('The Windows helper did not answer in time.', true))
+        this.fail('The Windows helper did not answer in time.') // anything queued behind it was never started
       }, timeoutMs)
       this.waiting.set(id, { resolve, reject, timer })
       try {
@@ -148,6 +158,8 @@ export async function viaHelper<T>(helper: WinHelper | null, command: HelperComm
       return read(await helper.request(command))
     } catch (err) {
       if (!(err instanceof HelperDown)) throw err
+      // Printing or writing to a port twice is worse than once too few: say so and let a person look.
+      if (err.maybeDone && (command.cmd === 'printRaw' || command.cmd === 'writePort')) throw new Error(NO_ANSWER)
     }
   }
   return oneShot()

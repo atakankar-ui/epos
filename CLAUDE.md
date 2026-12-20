@@ -179,6 +179,29 @@ Build one phase at a time and end each with: what was built, what to test, decis
   - **Connecting** shows "Connect this PC to <shop>?" before registering anything; a till registered by a
     failed attempt is reused (`till.halfConnected` in `localStorage`).
 
+- **v0.20.2** (the rest of the audit; no database change, but it expects retail-aid phase 72, see below):
+  - **One step with the log entry.** `saveSale(draft, logs)`, `saveRefund(draft, log)` and `closeDay(input, log)`
+    in `main/db.ts` write the record and its log entry in one transaction; the main program fills in the
+    receipt number. Pages build the entry with `auditRow` and call `tools.saved(n)` instead of `tools.log`.
+  - **Storage refuses a sale or refund with no open day.** Tests that are not about days call
+    `startDay(db)` from `test/helpers/day.ts`.
+  - **Refund sums** are `refundPence(item, before, qty)` in `shared/refund.ts`: the running total is rounded,
+    not each part. The refund page uses `refundTotalPence`, the same sums as `buildRefund`. A card refund is
+    capped by `cardRefundLimitPence`.
+  - **Cashback** is manager-approved (`cashbackBy` in Selling); on a cashback day the Z's card step has no skip.
+  - **Log entries carry their trading day** (`outbox.day_id`, set by `logAudit`; the Z's own entry is `''`).
+    Older entries are still placed by time.
+  - **Backup** runs in a worker thread (`copyAway` in `main/backup.ts`, falling back to the plain way), after
+    every Z, as `.part` then renamed; `thinBackups` keeps 14 in both folders; `BackupStatus.background`.
+  - **Helper**: `HelperDown.maybeDone` (sent, never answered) means a print or port write is NOT retried
+    one-shot. The customer display has its own helper (`writeDisplayPort` in `main/printer.ts`).
+  - **Connect refuses a Staff login** (`STAFF_LOGIN`). Lowering a quantity is a logged void. Auto-lock off
+    the selling screen is in `Till.tsx` (`lockNow`); on it, in `Selling.tsx` (`idlePage`).
+  - `Report.shop` (optional) holds the shop details of the day; `reportLines(report, report.shop ?? shop)`.
+  - Products are paged by id (`.gt('id', after)`), never by row offset.
+  - **Database rules (retail-aid `20260717000070_phase72.sql`, proposed 20 Dec 2026; check the ledger for
+    whether it is applied):** till records become Buyer-only, so a till on a Staff login could not sell.
+
 - **Staff** (`shared/staff.ts`, `lib/staff.ts`, `screens/StaffCard.tsx`): rows in `staff` (Buyer-only to change),
   PIN stored as PBKDF2-SHA256 salt + hash, cached in local meta `staff` for offline checks. With no staff the till
   opens without a PIN and manager-only actions are refused; once any exist `StaffGate` locks the till.

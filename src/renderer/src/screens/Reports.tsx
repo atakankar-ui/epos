@@ -4,6 +4,7 @@ import { createScanFilter, SCAN_IGNORED } from '../lib/scanFilter'
 import { formatPence, keyedPence } from '../../../shared/money'
 import { toText } from '../../../shared/escpos'
 import { buildReport, reportLines, type DayInfo, type Report } from '../../../shared/report'
+import { auditRow } from '../../../shared/audit'
 import type { Binding } from '../../../shared/local'
 import type { TillTools } from './Till'
 import type { UpdateState } from '../../../shared/updates'
@@ -52,6 +53,9 @@ export function StartDay({ tools, onStarted, onReports, update, equipmentChecked
 }) {
   const [typed, setTyped] = useState('')
   const [error, setError] = useState<string | null>(null)
+  // If the last backup failed, say so here: this is the page someone looks at every morning.
+  const [backupProblem, setBackupProblem] = useState<string | null>(null)
+  useEffect(() => { void window.till.backup.status().then((s) => setBackupProblem(s.lastError), () => undefined) }, [])
 
   // A float this large is far more likely a slip than the truth: ask once more before opening the day.
   const [sure, setSure] = useState<number | null>(null)
@@ -72,6 +76,7 @@ export function StartDay({ tools, onStarted, onReports, update, equipmentChecked
             <button className="primary" onClick={() => void window.till.updates.install()}>Update now</button>
           </div>
         )}
+        {backupProblem && <p className="error" role="alert" data-testid="backup-problem">Yesterday's backup of this till did not work. {backupProblem} Open Setup, Backup, and press "Back up now".</p>}
         <h1>Start the day</h1>
         <p className="muted">How much cash is in the drawer to start with (the float)? Type it in pence: 5000 is £50.00. Leave it at £0.00 if the drawer is empty.</p>
         <MoneyPad value={typed} onChange={setTyped} onEnter={() => void start()} />
@@ -89,8 +94,9 @@ export function StartDay({ tools, onStarted, onReports, update, equipmentChecked
 
 type View = { report: Report; note?: string }
 
-export function Reports({ binding, day, tools, onClosed, onClose }: {
+export function Reports({ binding, day, tools, seeFigures, onClosed, onClose }: {
   binding: Binding
+  seeFigures: boolean // false for a cashier: the list of past reports shows no takings
   day: DayInfo | null // the open day, if there is one
   tools: TillTools
   onClosed: () => void // a Z report closed the day
@@ -102,6 +108,7 @@ export function Reports({ binding, day, tools, onClosed, onClose }: {
   const [countStep, setCountStep] = useState<'cash' | 'card'>('cash')
   const [cashCount, setCashCount] = useState<number | null>(null)
   const [cardOn, setCardOn] = useState(true)
+  const [hadCashback, setHadCashback] = useState(false) // cashback was given today: the card check cannot be skipped
   const [past, setPast] = useState<DayInfo[]>([])
   const [columns, setColumns] = useState(48)
   const [shop, setShop] = useState({ name: binding.orgName, address: null as string | null, vatNumber: null as string | null, footer: null as string | null })
@@ -121,7 +128,7 @@ export function Reports({ binding, day, tools, onClosed, onClose }: {
 
   async function print(report: Report) {
     setPrintNote(null)
-    const result = await window.till.hardware.printLines(reportLines(report, shop))
+    const result = await window.till.hardware.printLines(reportLines(report, report.shop ?? shop)) // a past report prints as it was that day
     setPrintNote(result.ok ? { ok: true, text: 'Report printed.' } : { ok: false, text: `Not printed: ${result.message}` })
   }
 
@@ -142,8 +149,12 @@ export function Reports({ binding, day, tools, onClosed, onClose }: {
   function cashStepDone(countedPence: number | null) {
     setCashCount(countedPence)
     setCounted('')
-    if (cardOn) setCountStep('card')
-    else void zReport(countedPence, null)
+    if (cardOn) {
+      // On a day with cashback the card machine's total is the only check that the cash handed over
+      // matches what the cards were charged, so that step cannot be skipped.
+      if (day) void window.till.local.dayData(day.id).then((data) => setHadCashback(data.sales.some((s) => (s.cashbackPence ?? 0) > 0)), () => undefined)
+      setCountStep('card')
+    } else void zReport(countedPence, null)
   }
 
   async function zReport(countedPence: number | null, cardMachinePence: number | null) {
@@ -152,14 +163,18 @@ export function Reports({ binding, day, tools, onClosed, onClose }: {
     setError(null)
     try {
       const at = new Date()
-      const report = buildReport({ kind: 'Z', tillName: binding.tillName, ...(await window.till.local.dayData(day.id)), at, countedPence, cardMachinePence })
-      await window.till.local.closeDay({ id: day.id, closedBy: tools.staffId, countedPence, at: at.toISOString(), report })
-      await tools.log({ action: 'z_report', reason: null, amountPence: report.netPence, details: { z_number: report.zNumber, day_session_id: day.id } })
+      const report: Report = { ...buildReport({ kind: 'Z', tillName: binding.tillName, ...(await window.till.local.dayData(day.id)), at, countedPence, cardMachinePence }), shop }
+      // The day is closed and its log entry written in one step on the till: never one without the other.
+      await window.till.local.closeDay({ id: day.id, closedBy: tools.staffId, countedPence, at: at.toISOString(), report }, auditRow({
+        id: crypto.randomUUID(), orgId: binding.orgId, tillId: binding.tillId, at, staffId: tools.staffId,
+        action: 'z_report', reason: null, amountPence: report.netPence, details: { z_number: report.zNumber, day_session_id: day.id },
+      }))
+      // From here the day is closed whatever else happens, so the till must leave the selling screen now.
+      onClosed()
       setCounting(false)
       setCounted('')
       setCountStep('cash')
       setView({ report, note: 'The day is closed. Start a new day when you are ready to sell again.' })
-      onClosed()
       void loadPast()
       void print(report)
     } catch (err) { setError(clean(err)) }
@@ -179,7 +194,7 @@ export function Reports({ binding, day, tools, onClosed, onClose }: {
           </header>
           {view.note && <p className="good">{view.note}</p>}
           {printNote && <p className={printNote.ok ? 'good' : 'error'} role="status">{printNote.text}</p>}
-          <pre className="paper" data-testid="report">{toText(reportLines(view.report, shop), columns)}</pre>
+          <pre className="paper" data-testid="report">{toText(reportLines(view.report, view.report.shop ?? shop), columns)}</pre>
         </div>
       </div>
     )
@@ -205,7 +220,9 @@ export function Reports({ binding, day, tools, onClosed, onClose }: {
               <MoneyPad value={counted} onChange={setCounted} onEnter={() => undefined} />
               {error && <p className="error" role="alert">{error}</p>}
               <button className="primary take" onClick={() => void zReport(cashCount, keyedPence(counted))} disabled={busy || !counted}>Close the day</button>
-              <button onClick={() => void zReport(cashCount, null)} disabled={busy}>Skip the card check and close the day</button>
+              {hadCashback
+                ? <p className="muted" data-testid="card-check-needed">Cashback was given today, so the card machine's total is needed to close the day.</p>
+                : <button onClick={() => void zReport(cashCount, null)} disabled={busy}>Skip the card check and close the day</button>}
             </>
           )}
           <button onClick={() => { setCounting(false); setCounted(''); setCountStep('cash') }} disabled={busy}>Cancel</button>
@@ -234,7 +251,7 @@ export function Reports({ binding, day, tools, onClosed, onClose }: {
           {past.map((d) => (
             <li key={d.id}><button onClick={async () => { if (await allowed(`Z report ${d.zNumber}`)) setView({ report: d.report! }) }}>
               <span className="name">Z number {d.zNumber}<small>{date(d.openedAt)} to {date(d.closedAt!)}</small></span>
-              <span className="amount">{formatPence(d.report!.netPence)}</span>
+              {seeFigures && <span className="amount">{formatPence(d.report!.netPence)}</span>}
             </button></li>
           ))}
           {past.length === 0 && <li className="muted none">None yet.</li>}

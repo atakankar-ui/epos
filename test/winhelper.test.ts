@@ -45,9 +45,13 @@ describe('the Windows helper', () => {
     expect(replies.map((r) => r.port)).toEqual(['COM1', 'COM2'])
   })
 
-  it('a reply with the wrong id is ignored: the job falls back to the one-shot way', async () => {
+  // From v0.20.2: a print that was handed over and never answered may have printed. It is not printed
+  // a second time; the cashier is told to look. (A question like "list the ports" still falls back.)
+  it('a reply with the wrong id is ignored: a print is not done twice, a question falls back', async () => {
     const h = start('wrong-id')
-    expect(await run(h)).toBe('one-shot')
+    await expect(run(h)).rejects.toThrow(/cannot tell whether this went through/)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(await viaHelper(h, { cmd: 'listPorts' }, async () => 'one-shot', () => 'helper')).toBe('one-shot')
   })
 
   it('a crash mid-job falls back, and a fresh helper is ready for the next job', async () => {
@@ -59,11 +63,13 @@ describe('the Windows helper', () => {
     expect(await run(h)).toBe('helper:5')
   })
 
-  it('no answer in time falls back, and the stuck helper is replaced', async () => {
+  it('no answer in time: the print is not sent a second time, and the stuck helper is replaced', async () => {
     const once = join(dir, 'silent-once'), log = join(dir, 'silent.log')
     const h = start('silent', { FAKE_HELPER_ONCE: once, FAKE_HELPER_LOG: log }, 250)
     const began = Date.now()
-    expect(await run(h)).toBe('one-shot')
+    let oneShots = 0
+    await expect(viaHelper(h, print, async () => { oneShots++; return 'one-shot' }, () => 'helper')).rejects.toThrow(/cannot tell whether this went through/)
+    expect(oneShots).toBe(0)
     expect(Date.now() - began).toBeLessThan(2000)
     await new Promise((r) => setTimeout(r, 50))
     expect(await run(h)).toBe('helper:5')

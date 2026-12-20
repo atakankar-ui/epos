@@ -5,6 +5,8 @@ import { loadShop, type ShopInfo } from './shop'
 import { loadProducts } from './products'
 import type { Binding } from '../../../shared/local'
 
+export const STAFF_LOGIN = 'This is a Staff login. A till has to be connected with a Buyer login (the owner\'s or a manager\'s Retail Aid sign-in). Sign out, then sign in with one.'
+
 // Register this PC as the shop's next till: "Till 1" / T1, "Till 2" / T2 ...
 async function registerTill(): Promise<{ id: string; name: string; receipt_prefix: string }> {
   const { data: existing, error } = await supabase.from('tills').select('name, receipt_prefix')
@@ -40,6 +42,9 @@ function halfDone(orgId: string): NewTill | null {
 export { loadShop as findShop }
 
 export async function connectTill(shop: ShopInfo, userId: string, email: string, onProgress: (text: string) => void): Promise<Binding> {
+  // A till signs in with a Buyer login. A Staff login cannot see the shop's till staff, and (from the
+  // database rules of December 2026) cannot save sales either, so say so before anything is registered.
+  if (shop.role !== 'buyer') throw new Error(STAFF_LOGIN)
   onProgress('Registering this till…')
   // The sign-in must still be working in the shop that was confirmed on screen.
   const now = await loadShop(userId)

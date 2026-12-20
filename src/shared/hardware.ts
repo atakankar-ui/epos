@@ -158,6 +158,16 @@ export function validHardware(value: unknown): HardwareConfig {
 // ---------- plain words for what went wrong ----------
 
 // What Windows or the network said, turned into something a shopkeeper can act on.
+// What someone typed in the "printer's address" box, as an address and a port. People paste
+// "192.168.1.50:9100" or "http://192.168.1.50/": anything that cannot be part of an address is dropped
+// (before v0.20.2 a single ":" made the whole printer choice invalid, and it was reset to "none").
+export function parsePrinterAddress(text: string): { host: string; port: number } {
+  const bare = String(text).trim().replace(/^[a-z]+:\/\//i, '').replace(/\/.*$/, '')
+  const [first, second] = bare.split(':')
+  const port = Number(second)
+  return { host: (first ?? '').replace(/[^A-Za-z0-9.-]/g, '').slice(0, 253), port: second && Number.isInteger(port) && port > 0 && port < 65536 ? port : 9100 }
+}
+
 export function plainPrinterError(raw: string, printer: PrinterChoice): string {
   const message = String(raw || 'unknown problem').replace(/^Error: /, '')
   const code = Number(/\(error (\d+)\)/.exec(message)?.[1] ?? NaN)

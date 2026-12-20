@@ -40,6 +40,29 @@ export type RefundRecord = { refund: RefundRow; items: RefundItemRow[]; original
 // How many of each line have already been refunded: sale line id -> quantity.
 export type Refunded = Record<string, number>
 
+// What to give back for `qty` more of one sale line when `before` of it have been refunded already.
+// The running total is what gets rounded: (what is owed for before + qty) less (what was owed for before).
+// So a line of 3 for £10.00 gives back £3.33, £3.34, £3.33 one at a time, and exactly £10.00 in all,
+// however it is split. Rounding each part on its own could give a penny more or less than was paid.
+export function refundPence(item: { line_total: number; quantity: number; vat_rate: number }, before: number, qty: number): { gross: number; vat: number } {
+  const linePence = Math.round(item.line_total * 100)
+  const upTo = (n: number) => Math.round((linePence * Math.min(n, item.quantity)) / item.quantity)
+  const gross = upTo(before + qty) - upTo(before)
+  const vat = vatInside(upTo(before + qty), item.vat_rate) - vatInside(upTo(before), item.vat_rate)
+  return { gross, vat }
+}
+
+// The total the refund page shows. The same sums as buildRefund, so the screen and the saved refund always agree.
+export function refundTotalPence(record: SaleRecord, picks: Record<string, number>, already: Refunded): number {
+  return record.items.reduce((sum, item) => sum + (picks[item.id] ? refundPence(item, already[item.id] ?? 0, picks[item.id]).gross : 0), 0)
+}
+
+// How much of a sale was paid by card and not yet refunded to a card: a card refund can never be more.
+export function cardRefundLimitPence(record: SaleRecord, cardRefundedPence: number): number {
+  const paid = record.payments.filter((p) => p.method === 'card').reduce((s, p) => s + Math.round(p.amount * 100), 0)
+  return Math.max(0, paid - cardRefundedPence)
+}
+
 export function refundable(record: SaleRecord, already: Refunded): Array<{ itemId: string; name: string; unitPence: number; sold: number; left: number }> {
   return record.items.filter((i) => !i.voided).map((i) => ({
     // What was actually paid for one, after any discount on the line.
@@ -74,9 +97,8 @@ export function buildRefund(input: {
     if (qty === 0) continue
     if (!Number.isInteger(qty) || qty < 0) throw new Error('Quantities must be whole numbers.')
     if (qty > (left.get(item.id) ?? 0)) throw new Error(`Only ${left.get(item.id) ?? 0} of "${item.name}" can still be refunded.`)
-    // Give back what was paid for these, after any discount: the line's total, shared by quantity.
-    const gross = Math.round((item.line_total * 100 * qty) / item.quantity)
-    const vat = vatInside(gross, item.vat_rate)
+    // Give back what was paid for these, after any discount or offer: the line's total, shared by quantity.
+    const { gross, vat } = refundPence(item, input.already[item.id] ?? 0, qty)
     totalPence += gross
     vatPence += vat
     items.push({

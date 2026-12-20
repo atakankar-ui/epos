@@ -27,6 +27,9 @@ export type RateLine = { rate: number; grossPence: number; netPence: number; vat
 // All money in whole pence. This is also exactly what is saved to the database.
 export type Report = {
   version: 1
+  // What the shop's receipts said on the day (kept with a Z from v0.20.2), so an old report reprints as
+  // it was even after the shop's details or VAT registration have changed.
+  shop?: { name: string; address: string | null; vatNumber: string | null; footer: string | null }
   kind: 'X' | 'Z'
   zNumber: number
   tillName: string

@@ -9,7 +9,7 @@ import { registerDisplay } from './display'
 import { registerEquipment } from './equipment'
 import { registerBackup } from './backup'
 import { blockedKey } from '../shared/keys'
-import type { Binding, ParkedSale } from '../shared/local'
+import { MAX_PARKED, type Binding, type ParkedSale } from '../shared/local'
 import type { Product } from '../shared/products'
 import type { SaleDraft } from '../shared/sale'
 import type { RefundDraft } from '../shared/refund'
@@ -104,6 +104,20 @@ function openTillFile(file: string): LocalDb {
   }
 }
 
+// Saving failed because of the PC itself: say so in words someone in a shop can act on.
+function plainSave<A extends unknown[], R>(work: (...args: A) => R): (...args: A) => R {
+  return (...args) => {
+    try {
+      return work(...args)
+    } catch (err) {
+      const message = (err as Error).message ?? ''
+      if (/SQLITE_FULL|disk is full|ENOSPC/i.test(message) || (err as { errcode?: number }).errcode === 13) throw new Error("This PC's disk is full, so the till cannot save anything more. Free some space (empty the Recycle Bin, delete old downloads), then try again. Nothing was saved.")
+      if (/SQLITE_IOERR|disk I\/O error/i.test(message)) throw new Error("This PC's disk reported a fault while saving. Nothing was saved. Try again; if it happens again, stop using this PC as a till and tell Atakan.")
+      throw err
+    }
+  }
+}
+
 function registerLocalStorage(): void {
   const file = join(app.getPath('userData'), 'till.sqlite')
   db = openTillFile(file)
@@ -127,20 +141,21 @@ function registerLocalStorage(): void {
   ipcMain.handle('local:getProducts', () => db.getProducts())
   ipcMain.handle('local:replaceProducts', (_e, products: Product[]) => db.replaceProducts(products))
   ipcMain.handle('local:upsertProduct', (_e, product: Product) => db.upsertProduct(product))
-  ipcMain.handle('local:saveSale', (_e, draft: SaleDraft) => {
-    const record = db.saveSale(draft)
+  ipcMain.handle('local:saveSale', plainSave((_e, draft: SaleDraft, logs?: AuditRow[]) => {
+    const record = db.saveSale(draft, Array.isArray(logs) ? logs : [])
     return { receiptNo: record.sale.receipt_no, saleId: record.sale.id }
-  })
+  }))
   ipcMain.handle('local:pendingSales', (_e, limit: number, force?: boolean) => db.pendingSales(limit, !!force))
   ipcMain.handle('local:markSynced', (_e, id: string) => db.markSynced(id))
   ipcMain.handle('local:markRefused', (_e, id: string, reason: string) => db.markRefused(id, reason))
   ipcMain.handle('local:getStaff', () => db.getStaff())
   ipcMain.handle('local:setStaff', (_e, staff: Staff[]) => db.setStaff(staff))
-  ipcMain.handle('local:logAudit', (_e, row: AuditRow) => db.logAudit(row))
-  ipcMain.handle('local:saveRefund', (_e, draft: RefundDraft) => {
-    const record = db.saveRefund(draft)
+  ipcMain.handle('local:logAudit', plainSave((_e, row: AuditRow) => db.logAudit(row)))
+  ipcMain.handle('local:cardRefundedHere', (_e, saleId: string, onlyUnsent: boolean) => db.cardRefundedHere(saleId, !!onlyUnsent))
+  ipcMain.handle('local:saveRefund', plainSave((_e, draft: RefundDraft, log?: AuditRow) => {
+    const record = db.saveRefund(draft, log ?? undefined)
     return { receiptNo: record.refund.receipt_no, refundId: record.refund.id }
-  })
+  }))
   ipcMain.handle('local:findSale', (_e, receiptNo: string) => db.findSale(receiptNo))
   ipcMain.handle('local:recentSales', (_e, limit: number) => db.recentSales(limit))
   ipcMain.handle('local:refundedHere', (_e, saleId: string, onlyUnsent: boolean) => db.refundedHere(saleId, !!onlyUnsent))
@@ -148,9 +163,9 @@ function registerLocalStorage(): void {
   ipcMain.handle('local:dayForRepair', (_e, dayId: string) => db.dayForRepair(dayId))
   ipcMain.handle('local:currentDay', () => db.currentDay())
   ipcMain.handle('local:openDay', (_e, input: Parameters<LocalDb['openDay']>[0]) => db.openDay(input))
-  ipcMain.handle('local:closeDay', (_e, input: Parameters<LocalDb['closeDay']>[0]) => {
-    const day = db.closeDay(input)
-    setImmediate(() => backups.afterZ()) // after the Z report is safely saved, never before
+  ipcMain.handle('local:closeDay', (_e, input: Parameters<LocalDb['closeDay']>[0], log?: AuditRow) => {
+    const day = db.closeDay(input, log ?? undefined)
+    setImmediate(() => backups.afterZ()) // after the Z report is safely saved, never before; it runs in the background
     return day
   })
   ipcMain.handle('local:dayData', (_e, dayId: string) => db.dayData(dayId))
@@ -165,7 +180,11 @@ function registerLocalStorage(): void {
   ipcMain.handle('local:getScale', () => { const v = db.getMeta('scale'); return v === 'price4' || v === 'price5' ? v : 'off' })
   ipcMain.handle('local:setScale', (_e, format: string) => db.setMeta('scale', format === 'price4' || format === 'price5' ? format : 'off'))
   ipcMain.handle('local:getParked', () => db.getParked())
-  ipcMain.handle('local:setParked', (_e, parked: ParkedSale[]) => db.setParked(Array.isArray(parked) ? parked.slice(0, 20) : []))
+  ipcMain.handle('local:setParked', (_e, parked: ParkedSale[]) => {
+    // Never quietly drop one: a parked sale is a customer's shopping.
+    if (Array.isArray(parked) && parked.length > MAX_PARKED) throw new Error(`At most ${MAX_PARKED} sales can be parked at once.`)
+    db.setParked(Array.isArray(parked) ? parked : [])
+  })
   ipcMain.handle('local:markOtherSynced', (_e, id: string) => db.markOtherSynced(id))
   ipcMain.handle('local:markOtherRefused', (_e, id: string, reason: string) => db.markOtherRefused(id, reason))
   registerEquipment(() => db)

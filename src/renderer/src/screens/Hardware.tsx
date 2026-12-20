@@ -1,7 +1,7 @@
 // Setup cards for the receipt printer, the cash drawer, the card machine and what the receipt says.
 import { useCallback, useEffect, useState } from 'react'
 import { saveShopDetails } from '../lib/shopDetails'
-import { BAUDS, defaultHardware, type HardwareConfig, type PortInfo, type PrintResult } from '../../../shared/hardware'
+import { parsePrinterAddress, BAUDS, defaultHardware, type HardwareConfig, type PortInfo, type PrintResult } from '../../../shared/hardware'
 import { CODEPAGES, type Codepage } from '../../../shared/escpos'
 import { AUTO_LOCK_WORDS, type AutoLockMode } from '../../../shared/staff'
 import type { Binding } from '../../../shared/local'
@@ -57,6 +57,7 @@ export function PortPicker({ port, baud, onChange, testid }: { port: string; bau
 export function PrinterCard() {
   const [config, change] = useHardware()
   const [printers, setPrinters] = useState<string[]>([])
+  const [hostText, setHostText] = useState<string | null>(null) // the address box as typed; the saved setting is what could be read from it
   const [note, setNote] = useState<Note>(null)
   const [busy, setBusy] = useState(false)
   const hw = window.till.hardware
@@ -111,8 +112,8 @@ export function PrinterCard() {
         <label>
           Printer's address on the network
           <input
-            data-testid="printer-host" placeholder="for example 192.168.1.50" value={config.printer.host} inputMode="decimal"
-            onChange={(e) => change({ printer: { kind: 'network', host: e.target.value.trim(), port: 9100 } })}
+            data-testid="printer-host" placeholder="for example 192.168.1.50" value={hostText ?? (config.printer.port === 9100 ? config.printer.host : `${config.printer.host}:${config.printer.port}`)}
+            onChange={(e) => { setHostText(e.target.value); change({ printer: { kind: 'network', ...parsePrinterAddress(e.target.value) } }) }}
           />
           <small className="muted">Most receipt printers print this address on their self-test page.</small>
         </label>

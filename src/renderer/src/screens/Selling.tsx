@@ -9,7 +9,7 @@ import { findByBarcode, searchProducts, type Product, type ProductIndex } from '
 import type { Tender as TenderType } from '../../../shared/sale'
 import { Tender } from './Tender'
 import { DISCOUNT_REASONS, NO_SALE_REASONS, OVERRIDE_REASONS, REFUND_REASONS, VOID_REASONS } from '../../../shared/audit'
-import type { ParkedSale } from '../../../shared/local'
+import { MAX_PARKED, type ParkedSale } from '../../../shared/local'
 import { applyOffers, type Offer } from '../../../shared/offers'
 import { buttonsOn, tabsOf, type QuickButton } from '../../../shared/buttons'
 import type { Answer } from './Approval'
@@ -39,7 +39,7 @@ function tileColour(name: string): string {
 }
 const MAX_ENTRY = 14 // the longest barcode a scanner sends
 
-export function Selling({ index, offers, buttons, packs, onSavePack, tillName, onPay, onLooseRefund, onSaveProduct, onReceipts, online, tillId, tools, blocked, onRefund, onReports, onLock, onSetup, menu, setMenu, dayId, who, seeFigures, waiting }: {
+export function Selling({ index, offers, buttons, packs, onSavePack, tillName, onPay, onLooseRefund, onSaveProduct, onReceipts, online, tillId, tools, blocked, idlePage, onRefund, onReports, onLock, onSetup, menu, setMenu, dayId, who, seeFigures, waiting }: {
   index: ProductIndex
   offers: Offer[] // the shop's multi-buy offers
   buttons: QuickButton[] // the shop's own product buttons
@@ -47,9 +47,9 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
   onSavePack: (barcode: string, productId: string, quantity: number) => Promise<Pack>
   tillName: string
   // Saves the sale on this PC and returns its receipt number.
-  onPay: (basket: Basket, tender: TenderType | TenderType[], saleId?: string, cashbackPence?: number) => Promise<{ receiptNo: string; saleId: string }>
+  onPay: (basket: Basket, tender: TenderType | TenderType[], saleId?: string, cashbackPence?: number, cashbackApprovedBy?: string | null) => Promise<{ receiptNo: string; saleId: string }>
   // Refunds what is in the basket, in cash, with no receipt.
-  onLooseRefund: (basket: Basket, answer: Answer) => Promise<{ receiptNo: string; totalPence: number }>
+  onLooseRefund: (basket: Basket, answer: Answer) => Promise<{ receiptNo: string; refundId: string; totalPence: number; equipment: Promise<string | null> }>
   // Adds a product to the shop's list (productId null) or corrects one. Returns it as saved.
   onSaveProduct: (productId: string | null, input: ProductInput) => Promise<Product>
   onReceipts: () => void
@@ -57,6 +57,7 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
   tillId: string
   tools: TillTools
   blocked: boolean // another page (refund, manager approval) is on top
+  idlePage?: boolean // what is in the way is only a page someone may have walked away from (Reports, Receipts, a refund)
   onRefund: () => void
   onReports: () => void
   onLock?: () => void
@@ -71,14 +72,19 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
   // The basket and which line is selected change together, so they live together.
   const [sale, setSale] = useState<{ basket: Basket; selectedId: string | null }>({ basket: emptyBasket, selectedId: null })
   // Offers are worked out fresh from what is in the basket, every time it changes.
-  const basket = useMemo(() => applyOffers(sale.basket, offers), [offers, sale.basket])
+  // The offers in force are fixed while the payment page is open: a fresh offer list arriving from the
+  // shop's records half way through paying must not change a total the customer has already been told.
+  const [paying, setPaying] = useState<'cash' | 'card' | null>(null)
+  const offersNow = useRef(offers)
+  if (!paying) offersNow.current = offers
+  const offersUsed = offersNow.current
+  const basket = useMemo(() => applyOffers(sale.basket, offersUsed), [offersUsed, sale.basket])
   const selectedId = sale.selectedId
   const setSelectedId = (id: string | null) => setSale((current) => ({ ...current, selectedId: id }))
   const [entry, setEntry] = useState('') // digits typed or scanned so far
   const [message, setMessage] = useState<Message | null>(null)
   const [needsPrice, setNeedsPrice] = useState<Product | null>(null) // scanned, but has no price
   const [query, setQuery] = useState('')
-  const [paying, setPaying] = useState<'cash' | 'card' | null>(null) // the payment page is open, and how they are paying
   // Which tab of product buttons is showing: one of the shop's own ("tab:Bakery"), or a built-in one.
   const [tab, setTab] = useState<string>('auto')
   const [ageOk, setAgeOk] = useState(false) // the age check has been passed for this sale
@@ -94,6 +100,7 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
   const [packing, setPacking] = useState<string | null>(null) // the barcode being saved as a pack
   const [scale, setScale] = useState<ScaleFormat>('off')
   const [cashback, setCashback] = useState(0) // pence to hand over on top of this card sale
+  const cashbackBy = useRef<string | null>(null) // the manager who allowed it
   const [scanner, setScanner] = useState<ScannerSettings>({ stripPrefix: '', stripSuffix: '' })
   const [autoLock, setAutoLock] = useState<AutoLockMode>('off')
   // The scan recogniser's memory, and what the keypad and search box held when a burst of keys began.
@@ -261,7 +268,7 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
       if (live.current.elsewhere) { scanState.current = idleScan; stopTimer(); return } // another page has the keyboard; a scan must not add items now
       if (event.ctrlKey || event.altKey || event.metaKey) return
       // A key held down repeats faster than a person types, but it is not a scanner.
-      const step = event.repeat ? { state: idleScan, action: 'pass' as const, before: undefined, begins: false, confirmed: false, scan: undefined } : scanKey(scanState.current, { key: event.key, t: event.timeStamp }, scanner)
+      const step = event.repeat ? { state: idleScan, action: 'pass' as const, before: undefined, begins: false, confirmed: false, scan: undefined, endsShort: false } : scanKey(scanState.current, { key: event.key, t: event.timeStamp }, scanner)
       scanState.current = step.state
       if (step.before) live.current.scanned(step.before)
       if (step.action === 'hold') {
@@ -287,7 +294,7 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
       const target = event.target as HTMLElement | null
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return // typing in the search box
       if (/^\d$/.test(event.key)) live.current.press(event.key)
-      else if (event.key === 'Enter') { event.preventDefault(); live.current.enter() }
+      else if (event.key === 'Enter' || (event.key === 'Tab' && step.endsShort)) { event.preventDefault(); live.current.enter() }
       else if (event.key === 'Backspace') setEntry((current) => current.slice(0, -1))
       else if (event.key === 'Escape') live.current.press('C')
     }
@@ -299,7 +306,9 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
   // or with any other page open: only an idle, empty selling screen locks.
   const lastActivity = useRef(Date.now())
   const lockState = useRef({ basketLines: 0, paying: false, overlay: false })
-  lockState.current = { basketLines: sale.basket.lines.length, paying: !!paying, overlay: !!(blocked || menu || discounting || showParked || unknown || adding || fixing || packing || ageAsk) }
+  // The Dashboard, Reports, Receipts and a refund page left open do not stop the lock (they show takings);
+  // a question waiting for an answer, or anything to do with the basket, does.
+  lockState.current = { basketLines: sale.basket.lines.length, paying: !!paying, overlay: !!((blocked && !idlePage) || discounting || showParked || unknown || adding || fixing || packing || ageAsk) }
   useEffect(() => {
     if (!onLock || (autoLock !== 'idle_2' && autoLock !== 'idle_5')) return
     const touch = () => { lastActivity.current = Date.now() }
@@ -334,6 +343,16 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
         details: { name: line.name, quantity_from: line.qty, quantity_to: qty, product_id: line.productId, ...(reduced ? { from: line.originalUnitPence! / 100, to: line.unitPence / 100 } : { discount: line.discount }) },
       }))) return
     }
+    // Taking some off a line is a void of those items: it needs a reason and goes in the log, like any void.
+    if (qty < line.qty) {
+      const removed = line.qty - qty
+      const answer = await tools.ask({ title: `Take ${removed} x ${line.name} off the sale?`, manager: false, reasons: VOID_REASONS })
+      if (!answer) return
+      if (!(await logged({
+        action: 'void_line', reason: answer.reason, amountPence: line.unitPence * removed,
+        details: { name: line.name, quantity: removed, of: line.qty, barcode: line.barcode, product_id: line.productId },
+      }))) return
+    }
     setSale((current) => ({ ...current, basket: setQty(current.basket, lineId, qty) }))
     setEntry('')
     setMessage(null)
@@ -361,7 +380,7 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
     const answer = await tools.ask({ title: `Void ${line.name}?`, manager: false, reasons: VOID_REASONS })
     if (!answer) return
     if (!(await logged({
-      action: 'void_line', reason: answer.reason, amountPence: line.unitPence * line.qty,
+      action: 'void_line', reason: answer.reason, amountPence: lineTotalPence(line), // what the customer would have paid, offers and discounts off
       details: { name: line.name, quantity: line.qty, barcode: line.barcode, product_id: line.productId },
     }))) return
     setSale((current) => ({ basket: voidLine(current.basket, line.id), selectedId: null }))
@@ -447,14 +466,18 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
   }
 
   // Cashback: the customer pays extra on their card and is handed that much from the drawer.
-  function setCashbackFromEntry() {
+  // It is cash leaving the drawer, so like a paid out it needs a manager.
+  async function setCashbackFromEntry() {
     setMenu(false)
-    if (cashback > 0) { setCashback(0); return say('info', 'Cashback removed from this sale.') }
+    if (cashback > 0) { setCashback(0); cashbackBy.current = null; return say('info', 'Cashback removed from this sale.') }
     const amount = keyedPence(entry)
     if (!cardOn) return say('error', 'Card payments are switched off for this till, so there is no cashback.')
     if (!hasLiveLines(basket)) return say('error', 'Cashback goes with a sale. Scan the items first.')
     if (!amount) return say('error', 'Type the cashback amount in pence on the keypad first, then choose Cashback on the Dashboard. For example 1000 for £10.00.')
     if (amount > MAX_CASHBACK_PENCE) return say('error', `Cashback can be at most ${formatPence(MAX_CASHBACK_PENCE)}.`)
+    const answer = await tools.ask({ title: `Give ${formatPence(amount)} cashback from the drawer?`, manager: true, reasons: [] })
+    if (!answer) return
+    cashbackBy.current = answer.approvedBy
     setCashback(amount)
     setEntry('')
     say('info', `Cashback ${formatPence(amount)} added. Press Card: the card machine takes ${formatPence(sums.totalPence + amount)}.`)
@@ -470,6 +493,7 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
   // Put this sale to one side and serve the next customer.
   async function park() {
     if (!hasLiveLines(basket)) return say('error', 'There is nothing in the basket to park.')
+    if (parked.length >= MAX_PARKED) return say('error', `${MAX_PARKED} sales are parked already. Bring one back and finish it before parking another.`)
     const next = [...parked, { id: crypto.randomUUID(), basket, parkedAt: new Date().toISOString(), staffId: tools.staffId }]
     await window.till.local.setParked(next)
     setParked(next)
@@ -500,6 +524,7 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
       setSale({ basket: emptyBasket, selectedId: null })
       setEntry('')
       say('info', `Refunded ${formatPence(done.totalPence)} in cash with no receipt. Slip ${done.receiptNo}.`)
+      void done.equipment.then((problem) => { if (problem) say('error', `Refund ${done.receiptNo} of ${formatPence(done.totalPence)} is saved, but ${problem}`) })
     } catch (err) {
       say('error', `The refund was NOT saved: ${(err as Error).message.replace(/^Error invoking remote method '[^']+': Error: /, '')}`)
     }
@@ -703,7 +728,8 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
       {paying && (
         <Tender
           totalPence={sums.totalPence} start={paying} online={online} tillId={tillId} cashbackPence={cashback}
-          complete={(tender, saleId) => onPay(basket, tender, saleId, cashback)}
+          complete={(tender, saleId) => onPay(basket, tender, saleId, cashback, cashbackBy.current)}
+          onLateFailure={(text) => say('error', text)}
           onProgress={setProgress}
           onBack={() => { setPaying(null); setProgress(null); if (cashback > 0) say('error', 'Card not taken, so nothing was saved. The cashback is still on this sale.') }} onFinished={saleFinished}
         />

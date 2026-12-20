@@ -6,6 +6,7 @@ export type BackupStatus = {
   copyDir: string | null // a second place every backup is also copied to (a USB stick, a OneDrive folder)
   folder: string // where backups are kept on this PC
   count: number
+  background: boolean | null // was the last backup made away from the till's own work (the normal way)? null = none yet
 }
 
 // What a backup file holds, shown before it is put back.

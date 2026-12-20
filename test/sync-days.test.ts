@@ -3,6 +3,7 @@
 // keeps the database's own rules: one open day per till, a sale needs its day, a line needs its product,
 // and changing a row that is not there is not an error. These are the situations in which, before
 // v0.20.1, a till could stop sending for good.
+import { startDay } from './helpers/day'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -195,6 +196,7 @@ describe('other ways a record could get stuck', () => {
   })
 
   it('a refused record whose "last tried" time is in the future (the clock was put back) is tried again', () => {
+    startDay(db)
     const id = sell()
     db.markRefused(id, 'no')
     expect(db.pendingSales(10, false, new Date(Date.now() - 24 * 3_600_000)).map((s) => s.id)).toEqual([id])
