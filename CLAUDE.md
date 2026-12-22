@@ -202,6 +202,19 @@ Build one phase at a time and end each with: what was built, what to test, decis
   - **Database rules (retail-aid `20260717000070_phase72.sql`, proposed 20 Dec 2026; check the ledger for
     whether it is applied):** till records become Buyer-only, so a till on a Staff login could not sell.
 
+- **v0.20.3** (no database change):
+  - **A new barcode's name is looked up** (`main/lookup.ts`, `shared/lookup.ts`, `window.till.lookup.name`):
+    UPCitemdb through Retail Aid's own `https://retailaid.app/api/lookup` (needs the sign-in's token; it
+    checks the shop's `external_lookup` switch and daily allowance), then Open Food Facts. Done in the main
+    program (the screen's CSP only allows the shop's database), fixed addresses, digits-only barcode, 6 s
+    limit. It only suggests a name and never overwrites one already typed. `TILL_FAKE_LOOKUP` for tests.
+    **Not proved against the real services from a cloud session.**
+  - **The product form's price box is pence** like the keypad (`typedPrice`: `175` = £1.75; with a point it is
+    pounds). £100 or more is pointed out, not refused.
+  - **A barcode not in the till's copy is asked for on its own** when online (`fetchByBarcode`, `barcodeForms`;
+    `findProduct` in `Till.tsx`, 3 s limit), added to the local copy and sold. If the answer arrives while
+    another page has the keyboard, nothing is added and the cashier is told to scan again.
+
 - **Staff** (`shared/staff.ts`, `lib/staff.ts`, `screens/StaffCard.tsx`): rows in `staff` (Buyer-only to change),
   PIN stored as PBKDF2-SHA256 salt + hash, cached in local meta `staff` for offline checks. With no staff the till
   opens without a PIN and manager-only actions are refused; once any exist `StaffGate` locks the till.

@@ -22,6 +22,15 @@ export function keyedPence(digits: string): number | null {
   return Number(digits)
 }
 
+// A price typed in the product form. Like the keypad, plain digits are PENCE: "175" is £1.75. Typed
+// with a point it is pounds: "1.75" is £1.75 too. (Before v0.20.3 the form took pounds only, so 175
+// meant £175.00 while everywhere else on the till it meant £1.75.)
+export function typedPrice(text: string): number | null {
+  const t = text.trim().replace(/^£/, '')
+  if (/^\d{1,7}$/.test(t)) return Number(t) > 0 ? Number(t) : null
+  return t.includes('.') ? typedPounds(t) : null
+}
+
 // A price typed in a form, in pounds: "1.49", "1.5" or "2" -> 149, 150, 200. Anything else is refused.
 export function typedPounds(text: string): number | null {
   const t = text.trim().replace(/^£/, '')

@@ -215,3 +215,46 @@ describe('equipment settings', () => {
     expect(scanKey(slow, { key: 'Tab', t: 10_500 }).endsShort).toBeUndefined()
   })
 })
+
+// ---------- v0.20.3 ----------
+import { typedPrice } from '../src/shared/money'
+import { tidyName } from '../src/shared/lookup'
+import { barcodeForms } from '../src/shared/products'
+import { lookUpName } from '../src/main/lookup'
+
+describe('v0.20.3: adding a product at the till', () => {
+  it('the price box takes pence like the keypad, or pounds when typed with a point', () => {
+    expect(typedPrice('175')).toBe(175)
+    expect(typedPrice('1.75')).toBe(175)
+    expect(typedPrice('£1.5')).toBe(150)
+    expect(typedPrice('99')).toBe(99)
+    expect(typedPrice('17500')).toBe(17500)
+    for (const bad of ['', '0', 'abc', '1,75', '-5', '1.999', '1.7.5']) expect(typedPrice(bad)).toBeNull()
+  })
+
+  it('a looked-up name is one tidy line, with the brand and size when the name lacks them', () => {
+    expect(tidyName('Energy Drink', 'Red Bull', '250 ml')).toBe('Red Bull Energy Drink 250 ml')
+    expect(tidyName('Red Bull Energy Drink 250ml', 'Red Bull', '250 ml')).toBe('Red Bull Energy Drink 250ml')
+    expect(tidyName('  Crisps\n\tReady   Salted ', 'Walkers, PepsiCo')).toBe('Walkers Crisps Ready Salted')
+    expect(tidyName('', 'Brand')).toBe('')
+    expect(tidyName(undefined)).toBe('')
+    expect(tidyName('x'.repeat(200)).length).toBe(80)
+  })
+
+  it('a barcode is asked for in the ways it may have been saved', () => {
+    expect(barcodeForms('90493317')).toEqual(['90493317', '000090493317', '0000090493317', '00000090493317'])
+    expect(barcodeForms('0012345678905')).toContain('12345678905')
+    expect(barcodeForms('0012345678905')).toContain('012345678905')
+    expect(barcodeForms('ABC-1')).toEqual(['ABC-1'])
+    expect(barcodeForms('  ')).toEqual([])
+  })
+
+  it('only a real barcode is ever looked up, and a miss is just "nothing found"', async () => {
+    process.env.TILL_FAKE_LOOKUP = '50123456=Fizzy Orange 330ml'
+    try {
+      expect(await lookUpName('50123456', null)).toEqual({ name: 'Fizzy Orange 330ml', source: 'UPCitemdb' })
+      expect(await lookUpName('50123457', null)).toBeNull()
+      for (const bad of ['', '123', 'abc123456', '50123456/../x', '5012 3456', '123456789012345']) expect(await lookUpName(bad, 'token')).toBeNull()
+    } finally { delete process.env.TILL_FAKE_LOOKUP }
+  })
+})

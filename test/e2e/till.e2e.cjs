@@ -79,6 +79,9 @@ function handle(route) {
     // The till asks page by page: "the next 1,000 after this id" (v0.20.2), as the real database answers it.
     const after = (url.searchParams.get('id') ?? '').replace(/^gt\./, ''), limit = Number(url.searchParams.get('limit') ?? 1000)
     const sorted = [...products].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0))
+    // "one of these barcodes" (v0.20.3: a barcode the till does not know is asked for on its own)
+    const wanted = (url.searchParams.get('barcode') ?? '').startsWith('in.(') ? url.searchParams.get('barcode').slice(4, -1).split(',').map((b) => b.replace(/"/g, '')) : null
+    if (wanted) { server.barcodeAsks = (server.barcodeAsks ?? 0) + 1; return json(route, sorted.filter((x) => wanted.includes(x.barcode)).slice(0, limit)) }
     return json(route, sorted.filter((x) => !after || x.id > after).slice(0, limit))
   }
   if (p === '/rest/v1/tills') {
@@ -144,7 +147,7 @@ function handle(route) {
 let app, win
 const errors = []
 async function launch() {
-  app = await electron.launch({ executablePath: path.join(dir, 'node_modules/electron/dist/electron'), args: ['--no-sandbox', `--user-data-dir=${profile}`, ...(process.env.TILL_SHOT_SCALE ? [`--force-device-scale-factor=${process.env.TILL_SHOT_SCALE}`] : []), dir], cwd: dir, env: { ...process.env, TILL_PRINT_TO_FILE: printJobs, TILL_FAKE_UPDATE: '0.15.0', TILL_FAKE_PORTS: 'COM3,COM7', TILL_FAKE_DISPLAY: '1', TILL_REPORT_DIR: desktop, TILL_PICK_FOLDER: path.join(desktop, 'usb'), TILL_PICK_FILE: path.join(desktop, 'restore-me.sqlite') } })
+  app = await electron.launch({ executablePath: path.join(dir, 'node_modules/electron/dist/electron'), args: ['--no-sandbox', `--user-data-dir=${profile}`, ...(process.env.TILL_SHOT_SCALE ? [`--force-device-scale-factor=${process.env.TILL_SHOT_SCALE}`] : []), dir], cwd: dir, env: { ...process.env, TILL_PRINT_TO_FILE: printJobs, TILL_FAKE_UPDATE: '0.15.0', TILL_FAKE_PORTS: 'COM3,COM7', TILL_FAKE_DISPLAY: '1', TILL_FAKE_LOOKUP: '50123456=Fizzy Orange 330ml', TILL_REPORT_DIR: desktop, TILL_PICK_FOLDER: path.join(desktop, 'usb'), TILL_PICK_FILE: path.join(desktop, 'restore-me.sqlite') } })
   win = await app.firstWindow()
   win.on('pageerror', (e) => errors.push(e.message))
   await win.route('https://gobbuzoypsfbrkayfuod.supabase.co/**', handle)
@@ -198,7 +201,7 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   assert.equal(await total(), '£1.49'); assert.match((await lines())[0], /^1 COLA 500ML £1\.49 each · VAT 20% £1\.49$/); step('scan adds the item, using the till name')
   await scan('5000112637922'); assert.equal((await lines()).length, 1); assert.equal(await total(), '£2.98'); step('second scan raises quantity to 2')
   await scan('12345678905'); assert.equal(await total(), '£4.18'); step('barcode found without its leading zeros')
-  await scan('7777'); assert.equal(await message(), 'No product with barcode 7777.'); await win.click('.approval button:has-text("Cancel")'); await win.waitForSelector('.approval', { state: 'detached' }); await win.waitForTimeout(150); step('unknown barcode is refused with a clear message')
+  await scan('7777'); await win.waitForSelector('.approval >> text=No product with barcode 7777'); assert.equal(await message(), 'No product with barcode 7777.'); await win.click('.approval button:has-text("Cancel")'); await win.waitForSelector('.approval', { state: 'detached' }); await win.waitForTimeout(150); step('unknown barcode is refused with a clear message')
   await scan('222'); assert.match(await message(), /New Biscuits has no price/)
   await scan('250'); assert.equal(await total(), '£6.68'); step('item with no price asks for one, then sells at £2.50')
   await win.keyboard.type('5'); await win.click('.actions >> text=Qty'); assert.equal(await total(), '£16.68'); step('typed quantity applied to the selected line')
@@ -499,11 +502,24 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   await totalIs('£1.89'); await scan('8888'); await totalIs('£3.78'); assert.match((await lines())[0], /^2 Lemonade 2L £1\.89 each · VAT 20%/)
   assert.deepEqual(server.productWrites[0], { method: 'POST', name: 'Lemonade 2L', retail_price: 1.89, vat_code: '20', barcode: '8888', org_id: org }); step('unknown barcode: add it as a product with name, price and VAT; it sells at once and scans from then on')
   await win.click('.topbar >> text=Dashboard'); await win.click('[data-testid=dash-fix]')
-  assert.equal(await win.inputValue('[data-testid=product-name]'), 'Lemonade 2L'); assert.equal(await win.inputValue('[data-testid=product-price]'), '1.89')
+  assert.equal(await win.inputValue('[data-testid=product-name]'), 'Lemonade 2L'); assert.equal(await win.inputValue('[data-testid=product-price]'), '189')
   await win.fill('[data-testid=product-price]', '1.50'); await win.click('text=Save the changes'); await totalIs('£3.00')
   assert.deepEqual(server.productWrites[1], { method: 'PATCH', name: 'Lemonade 2L', retail_price: 1.5, vat_code: '20', till_name: null }); step('fix a product: the new price is saved for the shop and the basket line updates')
   await win.click('.pay.by-cash'); await win.click('.quick >> text=Exact'); await win.waitForSelector('text=Receipt printed.'); jobCount = jobs().length
   await win.click('.done >> text=Gift receipt'); await win.waitForSelector('text=Gift receipt printed.'); await win.click('text=Next customer'); await saved()
+
+  // ----- v0.20.3: the name is looked up, the price box is in pence, and a product added on a phone scans at once -----
+  await scan('50123456'); await win.waitForSelector('.approval >> text=No product with barcode 50123456'); await win.click('text=Add it as a new product')
+  await win.waitForSelector('[data-testid=name-lookup] >> text=Name found in UPCitemdb'); assert.equal(await win.inputValue('[data-testid=product-name]'), 'Fizzy Orange 330ml')
+  await win.fill('[data-testid=product-price]', '175'); assert.equal(await win.textContent('[data-testid=price-says]'), 'The till will charge £1.75.')
+  await win.fill('[data-testid=product-price]', '1.75'); assert.equal(await win.textContent('[data-testid=price-says]'), 'The till will charge £1.75.'); await shot('new-product-found')
+  await win.fill('[data-testid=product-price]', '17500'); assert.match(await win.textContent('[data-testid=price-says]'), /£175\.00\. That is a lot for one item: check it\./)
+  await win.click('.approval >> text=Cancel'); await win.waitForSelector('.approval', { state: 'detached' }); step('new product: the name is found from the barcode, and the price box takes pence like the keypad (175 is £1.75)')
+  const asksBefore = server.barcodeAsks ?? 0
+  products.push({ id: 'zz-phone-1', name: 'Red Bull 250ml', till_name: null, barcode: '90493317', retail_price: 1.75, vat_rate: 0.2 }) // added in Retail Aid a moment ago: not in this till's copy
+  await scan('90493317'); await totalIs('£1.75'); assert.equal(await win.locator('.approval').count(), 0); assert.equal((server.barcodeAsks ?? 0) - asksBefore, 1)
+  await scan('90493317'); await totalIs('£3.50'); assert.equal((server.barcodeAsks ?? 0) - asksBefore, 1, 'the second scan is answered from the till\'s own copy'); await shot('phone-product')
+  await win.click('text=Void sale'); await because('Scanned by mistake'); step('a product added on a phone a moment ago scans straight away: the till asks the shop\'s records for that one barcode, then keeps it')
   const gift = jobs()[jobCount].toString('latin1'); assert.ok(gift.includes('GIFT RECEIPT') && gift.includes('Lemonade 2L') && gift.includes('x 2') && !gift.includes('\x9c')); step('gift receipt straight after a sale: items, no prices')
   await win.click('.topbar >> text=Dashboard'); await win.click('[data-testid=dash-receipts]'); await win.click('.results >> text=T2-000013')
   assert.ok((await win.textContent('[data-testid=receipt-text]')).includes('Lemonade 2L')); await shot('receipts')
@@ -586,7 +602,7 @@ const sellCola = async () => { await scan('5000112637922'); await win.click('.pa
   assert.match(await win.textContent('[data-testid=update-note]'), /Version 0\.15\.0 is ready/); await win.click('button:text-is("Update now")'); await win.waitForSelector('text=Yes, close the till and update'); await shot('update-setup'); await win.click('text=Not now'); step('Setup: scale labels switched on and checked; a downloaded update is offered')
   await win.click('text=Back to till')
   await scan(ham345); await win.waitForSelector('text=No product yet for scale label 0212345'); await shot('scale-unknown'); await win.click('text=Add it as a new product')
-  assert.equal(await win.inputValue('[data-testid=product-price]'), '3.45'); await win.fill('[data-testid=product-name]', 'Deli ham'); await win.click('.quick >> text=0% (most food)'); await win.click('text=Save and sell it'); await totalIs('£3.45')
+  assert.equal(await win.inputValue('[data-testid=product-price]'), '345'); await win.fill('[data-testid=product-name]', 'Deli ham'); await win.click('.quick >> text=0% (most food)'); await win.click('text=Save and sell it'); await totalIs('£3.45')
   assert.equal(server.productWrites[server.productWrites.length - 1].barcode, '0212345')
   await scan(ham1200); await totalIs('£15.45'); await scan(ham345.slice(1)); await totalIs('£18.90'); assert.deepEqual((await lines()).map((l) => l.slice(0, 10)), ['2 Deli ham', '1 Deli ham']); step('scale labels: product added once from a label; every label then sells at its own price, even when the scanner drops the leading 0')
   await win.click('text=Void sale'); await because('Scanned by mistake')

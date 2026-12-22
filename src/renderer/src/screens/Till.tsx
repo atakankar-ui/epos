@@ -13,7 +13,8 @@ import type { UpdateState } from '../../../shared/updates'
 import type { QuickButton } from '../../../shared/buttons'
 import type { Offer } from '../../../shared/offers'
 import { syncOnce, type SyncStatus } from '../lib/sync'
-import { buildIndex, type ProductIndex } from '../../../shared/products'
+import { buildIndex, type Product, type ProductIndex } from '../../../shared/products'
+import { fetchByBarcode } from '../lib/products'
 import { buildSale, type Tender } from '../../../shared/sale'
 import { buildLooseRefund } from '../../../shared/refund'
 import { auditRow, type AuditAction } from '../../../shared/audit'
@@ -275,6 +276,32 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
     return product
   }, [binding, tools])
 
+  // A barcode this till's copy does not know: ask the shop's records for just that one (a product added
+  // on a phone a minute ago). Found = it joins this till's copy at once. It gives up after 3 seconds, so
+  // a slow connection only ever costs the cashier a moment before the usual "unknown barcode" box.
+  const online = status.link === 'online' && !wrongShop
+  const findProduct = useCallback(async (code: string): Promise<Product | null> => {
+    if (!online) return null
+    try {
+      const product = await Promise.race([fetchByBarcode(binding.orgId, code), new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000))])
+      if (!product) return null
+      await window.till.local.upsertProduct(product)
+      setIndex((current) => buildIndex([...(current?.all ?? []).filter((p) => p.id !== product.id), product]))
+      return product
+    } catch {
+      return null
+    }
+  }, [binding, online])
+
+  // What the outside product lists call a new barcode, if the shop uses them (Retail Aid's own switch).
+  const findName = useCallback(async (barcode: string) => {
+    if (!online) return null
+    const { data: org } = await supabase.from('orgs').select('external_lookup').eq('id', binding.orgId).maybeSingle()
+    if (org && (org as { external_lookup?: boolean }).external_lookup === false) return null
+    const { data } = await supabase.auth.getSession()
+    return window.till.lookup.name(barcode, data.session?.access_token ?? null)
+  }, [binding, online])
+
   if (setup) {
     return (
       <Setup
@@ -317,7 +344,7 @@ export function Till({ binding, onDisconnected }: { binding: Binding; onDisconne
         <StartDay tools={tools} onStarted={(d) => { setDay(d); setStatus((s) => ({ ...s, waiting: s.waiting + 1 })); void sync() }} onReports={() => setReporting(true)} update={update} equipmentChecked={equipmentChecked} onEquipment={() => void openSetup(true)} />
       ) : (
         <Selling
-          index={index} offers={offers} buttons={buttons} packs={packs} onSavePack={savePack} tillName={binding.tillName} onPay={completeSale} onLooseRefund={looseRefund} onSaveProduct={saveProduct} onReceipts={() => setReceipts(true)} online={status.link === 'online'} tillId={binding.tillId}
+          index={index} offers={offers} buttons={buttons} packs={packs} onSavePack={savePack} tillName={binding.tillName} onPay={completeSale} onLooseRefund={looseRefund} onSaveProduct={saveProduct} onFindProduct={findProduct} onFindName={findName} onReceipts={() => setReceipts(true)} online={status.link === 'online'} tillId={binding.tillId}
           tools={tools} blocked={!!asking || refunding || reporting || receipts} idlePage={!asking && (refunding || reporting || receipts)}
           onRefund={() => setRefunding(true)} onReports={() => setReporting(true)}
           onSetup={() => void openSetup()} dayId={day.id} who={current?.name ?? null} seeFigures={!current || current.role === 'manager'} waiting={status.waiting} menu={menu} setMenu={setMenu} onLock={current ? lockNow : undefined}

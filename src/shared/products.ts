@@ -76,6 +76,14 @@ export function matchAll(index: ProductIndex, query: string, limit = 2000): Prod
   return out
 }
 
+// Other ways the same barcode may have been saved: with or without leading zeros.
+export function barcodeForms(code: string): string[] {
+  const digits = code.trim()
+  if (!/^\d{4,14}$/.test(digits)) return digits ? [digits] : []
+  const bare = digits.replace(/^0+/, '') || '0'
+  return [...new Set([digits, bare, ...[8, 12, 13, 14].filter((n) => n >= bare.length).map((n) => bare.padStart(n, '0'))])]
+}
+
 export function findByBarcode(index: ProductIndex, code: string): Product | null {
   if (!code.trim()) return null
   return index.byBarcode.get(barcodeKey(code)) ?? null

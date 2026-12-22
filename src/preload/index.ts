@@ -5,6 +5,7 @@ import type { DisplayApi, HardwareApi } from '../shared/hardware'
 import type { UpdatesApi } from '../shared/updates'
 import type { EquipmentApi } from '../shared/equipment'
 import type { BackupApi } from '../shared/backup'
+import type { LookupApi } from '../shared/lookup'
 
 const local: LocalApi = {
   getState: () => ipcRenderer.invoke('local:getState'),
@@ -89,6 +90,10 @@ const backup: BackupApi = {
   restore: (file, typed) => ipcRenderer.invoke('backup:restore', file, typed),
 }
 
+const lookup: LookupApi = {
+  name: (barcode, token) => ipcRenderer.invoke('lookup:name', barcode, token),
+}
+
 const updates: UpdatesApi = {
   status: () => ipcRenderer.invoke('updates:status'),
   check: () => ipcRenderer.invoke('updates:check'),
@@ -103,6 +108,7 @@ const till = {
   equipment,
   backup,
   updates,
+  lookup,
 }
 
 contextBridge.exposeInMainWorld('till', till)

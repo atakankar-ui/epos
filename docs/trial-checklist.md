@@ -1,4 +1,4 @@
-# Till trial checklist (v0.20.2)
+# Till trial checklist (v0.20.3)
 
 For proving the till on the real equipment before relying on it. The equipment itself is proved by the till's
 own **Check this till's equipment** (section 3): do that first, and send its report to Atakan. The rest of this
