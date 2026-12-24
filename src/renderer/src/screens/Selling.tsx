@@ -39,7 +39,7 @@ function tileColour(name: string): string {
 }
 const MAX_ENTRY = 14 // the longest barcode a scanner sends
 
-export function Selling({ index, offers, buttons, packs, onSavePack, tillName, onPay, onLooseRefund, onSaveProduct, onReceipts, online, tillId, tools, blocked, idlePage, onRefund, onReports, onLock, onSetup, menu, setMenu, dayId, who, seeFigures, waiting }: {
+export function Selling({ index, offers, buttons, packs, onSavePack, tillName, onPay, onLooseRefund, onSaveProduct, onFindProduct, onFindName, onReceipts, online, tillId, tools, blocked, idlePage, onRefund, onReports, onLock, onSetup, menu, setMenu, dayId, who, seeFigures, waiting }: {
   index: ProductIndex
   offers: Offer[] // the shop's multi-buy offers
   buttons: QuickButton[] // the shop's own product buttons
@@ -52,6 +52,8 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
   onLooseRefund: (basket: Basket, answer: Answer) => Promise<{ receiptNo: string; refundId: string; totalPence: number; equipment: Promise<string | null> }>
   // Adds a product to the shop's list (productId null) or corrects one. Returns it as saved.
   onSaveProduct: (productId: string | null, input: ProductInput) => Promise<Product>
+  onFindProduct?: (barcode: string) => Promise<Product | null> // ask the shop's records for one barcode this till does not know
+  onFindName?: (barcode: string) => Promise<{ name: string; source: string } | null>
   onReceipts: () => void
   online: boolean
   tillId: string
@@ -203,6 +205,10 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
     }
   }
 
+  // The newest `sell`, for an answer that arrives a moment later (the basket may have changed meanwhile).
+  const sellRef = useRef(sell)
+  sellRef.current = sell
+
   // Find what a barcode stands for and put it in the basket: a product, then a pack, then a scale label.
   const lookup = useCallback((code: string) => {
     const product = findByBarcode(index, code)
@@ -218,10 +224,25 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
     const label = readScaleLabel(code, scale)
     const weighed = label ? index.byScaleItem.get(label.item) : undefined
     if (label && weighed) return sell(weighed, label.pricePence)
-    say('error', label ? `No product yet for scale label ${label.item}.` : `No product with barcode ${code}.`)
-    setUnknown(code) // offer to add it
+    const notFound = () => {
+      say('error', label ? `No product yet for scale label ${label.item}.` : `No product with barcode ${code}.`)
+      setUnknown(code) // offer to add it
+    }
     setEntry('')
-  }, [index, packIndex, productsById, scale, sell])
+    // Not in this till's copy. It may have been added on a phone since the last refresh: ask the shop's
+    // records for this one barcode before saying it is unknown. (Offline, or no answer in 3 seconds:
+    // straight to the usual box.)
+    if (label || !onFindProduct || !online) return notFound()
+    say('info', `Checking the shop's records for ${code}…`)
+    void onFindProduct(code).then((found) => {
+      if (!found) return notFound()
+      // The answer can arrive after the cashier has moved on (the payment page, a pop-up): the basket
+      // must not change behind that, so the item is not added and the cashier is told to scan it again.
+      if (live.current.elsewhere) return say('error', `${found.name} is in the shop's records now, but it was not added to this sale. Scan it again.`)
+      setMessage(null)
+      sellRef.current(found)
+    }, notFound)
+  }, [index, online, onFindProduct, packIndex, productsById, scale, sell])
 
   // Enter (from the keyboard or the on-screen key).
   const enter = useCallback(() => {
@@ -766,7 +787,7 @@ export function Selling({ index, offers, buttons, packs, onSavePack, tillName, o
       {adding && (
         <ProductForm
           title="New product" barcode={adding} online={online} onCancel={() => setAdding(null)}
-          startPence={pendingPrice.current}
+          startPence={pendingPrice.current} findName={onFindName}
           note={pendingPrice.current ? 'A scale-label product. Every label carries its own price, so the price here is only what the till charges if it is sold without a label.' : undefined}
           onSave={async (input) => { const product = await onSaveProduct(null, input); setAdding(null); sell(product, pendingPrice.current) }}
         />

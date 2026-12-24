@@ -19,6 +19,7 @@ import type { Offer } from '../shared/offers'
 import type { QuickButton } from '../shared/buttons'
 import type { Pack } from '../shared/packs'
 import { registerUpdates } from './updater'
+import { registerLookup } from './lookup'
 import { startWindowsHelper, stopWindowsHelper } from './printer'
 
 let mainWindow: BrowserWindow | null = null
@@ -199,6 +200,7 @@ void app.whenReady().then(() => {
   registerLocalStorage()
   startWindowsHelper(join(app.getPath('userData'), 'helper'))
   registerUpdates()
+  registerLookup()
   createWindow()
   app.on('activate', () => {
     if (!mainWindow) createWindow()

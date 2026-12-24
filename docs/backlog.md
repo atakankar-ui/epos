@@ -129,6 +129,14 @@ or write another shop's till data; selling stays fast with a year of history.
       refused, not dropped; "disk full" is said in plain words; short codes ending in Tab.
 - [x] Connecting with a Staff login is refused in plain words (a till needs a Buyer login).
 
+### Added in v0.20.3 (Atakan's asks, 22 Dec 2026)
+
+- [x] New product at the till: the name is looked up from the barcode, as in Retail Aid.
+- [x] The product form's price is typed in pence, like everywhere else on the till.
+- [x] A product added on a phone a moment ago scans at once (the till asks for that one barcode).
+- [ ] The till PC of the friend's shop runs 32-bit Windows; the till is 64-bit only (Electron dropped 32-bit
+      Windows at version 44). Waiting to hear whether the processor is 64-bit.
+
 ### Still open (no database change)
 
 - [ ] The whole product list is still downloaded every 10 minutes and on every save in Setup. A proper fix
